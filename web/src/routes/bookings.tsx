@@ -285,7 +285,7 @@ function BookingsPage() {
             </Button>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="anim-stagger space-y-3">
             {displayed.map((booking) => (
               <BookingCard
                 key={booking.id}

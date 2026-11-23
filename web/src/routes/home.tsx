@@ -259,7 +259,7 @@ function HomePage() {
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="anim-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {filtered.map((room) => (
               <RoomCard key={room.id} room={room} userRole={userRole} />
             ))}
@@ -278,7 +278,7 @@ const RoomCard = memo(function RoomCard({ room, userRole }: { room: Room; userRo
     : null;
 
   return (
-    <div className={`bg-white rounded-xl border overflow-hidden hover:shadow-md transition-shadow group flex flex-col ${!canBook ? "opacity-75" : ""}`}>
+    <div className={`anim-lift bg-white rounded-xl border overflow-hidden hover:shadow-md group flex flex-col ${!canBook ? "opacity-75" : ""}`}>
       {/* Gradient header */}
       <div className={`h-36 bg-gradient-to-br ${gradient} flex items-end p-4 relative`}>
         <div className="absolute inset-0 opacity-10">

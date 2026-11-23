@@ -1,6 +1,6 @@
 import "../index.css";
 import type React from "react";
-import { Outlet, createRootRouteWithContext, redirect } from "@tanstack/react-router";
+import { Outlet, createRootRouteWithContext, redirect, useRouterState } from "@tanstack/react-router";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { ErrorPage } from "../components/ErrorPage";
@@ -54,9 +54,14 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  // Keyed on pathname so the fade replays on each navigation. Cheap compared
+  // with a transition library: one opacity animation on a single wrapper.
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   return (
     <Providers queryClient={queryClient}>
-      <Outlet />
+      <div key={pathname} className="anim-fade-in">
+        <Outlet />
+      </div>
     </Providers>
   );
 }

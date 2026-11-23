@@ -98,7 +98,7 @@ function AdminDashboard() {
       </div>
 
       {/* Stat cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="anim-stagger grid grid-cols-2 lg:grid-cols-4 gap-4">
         {STAT_CARDS.map(({ key, label, icon: Icon, color, bg }) => (
           <Card key={key} className="border shadow-sm">
             <CardContent className="p-5">
