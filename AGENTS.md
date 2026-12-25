@@ -18,9 +18,10 @@ There is a deliberate product-positioning mismatch:
 - Existing behavior: individual SaaS plans and Stripe subscriptions.
 
 Do not expand monetization or remove existing billing without approval. Keep
-billing isolated from booking correctness. If RoomFlow is later repositioned as
-SaaS, organization membership, tenant isolation, and organization-level billing
-should be a separate future project.
+billing isolated from booking correctness. RoomFlow is multi-tenant: rooms,
+bookings, devices, waitlists, closures, time slots, audit, notifications, and
+reports are isolated by organization. Organization-level billing is still out of
+scope; the existing individual Free/Pro Stripe flow remains user-scoped.
 
 ## Architecture and Repository Map
 
@@ -36,6 +37,7 @@ requirement.
 - `api/src/jobs/`: PostgreSQL-backed scheduling and workers for expiration,
   checkout, reminders, waitlist promotion, and completed-job retention.
 - `api/src/audit/`: append-only cross-domain audit records.
+- `api/src/tenant/`: organizations, membership, and active-tenant resolution.
 - `api/prisma/`: schema and reviewed migrations, including raw PostgreSQL SQL.
 - `api/test/unit/`: database-independent Bun unit tests grouped by domain.
 - `api/test/integration/`: PostgreSQL integration, concurrency, and HTTP RBAC tests.
@@ -245,6 +247,23 @@ deployment is allowed. Commit `17eccc90` is pushed on
 `hotfix/elysia-route-compilation` and must be merged before considering the
 production incident resolved.
 
+### Multi-tenant organizations — Implemented on the current branch
+
+- Better Auth organization plugin plus required `organizationId` on tenant
+  tables. Default organization `org_default` / `RoomFlow` / slug `default`.
+- Migration `20261225000000_multi_tenant_organization` backfills existing rows
+  and memberships so the current single-organization deployment keeps working.
+- Authenticated requests resolve `activeOrganizationId`. New non-system users
+  currently auto-join the default organization.
+- Booking policy, check-in policy, admin APIs, kiosk/device APIs, SSE, reports,
+  and background jobs enforce tenant isolation on the server. Cross-tenant
+  resource IDs return not found. A kiosk cannot check in another organization's
+  QR.
+- Organization owners/admins manage their tenant. Platform `adminRole` remains
+  a global operator. Ban, unban, delete, and global role changes stay
+  `adminRole`-only because they affect the user across organizations.
+- Individual Stripe billing is unchanged.
+
 ### Optional Flagship: Smart Occupancy — Not started and not required
 
 Keep this feature-flagged so booking works without hardware. Future work may add
@@ -394,6 +413,8 @@ During the route-compilation hotfix validation on 2026-08-24:
 4. Keep the modular-monolith and domain-oriented structure.
 5. Route every booking creation path through the shared booking policy.
 6. Route every QR/kiosk check-in path through the shared check-in policy.
+   Enforce the active organization on every tenant resource, including admin,
+   kiosk, SSE, and background-job paths.
 7. Keep Bangkok calendar logic explicit and UTC storage unchanged.
 8. Keep database constraints even when application validation exists.
 9. Work in small phases with stated acceptance criteria and proportional tests.
@@ -407,10 +428,12 @@ user-owned unless the user explicitly places them in scope.
 
 ## Recommended Next Session
 
-1. Merge `hotfix/elysia-route-compilation`, confirm all CI gates, and verify the
-   public Fly `/api/health` response before closing the production incident.
+1. Decide whether new users should keep auto-joining the default organization
+   or require an invitation before they can see tenant data.
 2. Complete operational reporting metrics using booking time and explicit
    `Asia/Bangkok` date boundaries.
 3. Keep optional Smart Occupancy out of scope unless the user explicitly starts it.
 4. Configure a test LINE Messaging channel and signed webhook only for manual
    staging verification; never use real provider credentials in automated tests.
+5. Keep organization-level billing out of scope unless product direction
+   explicitly requires it.

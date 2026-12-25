@@ -6,6 +6,7 @@ import { BackgroundJobScheduler } from "../../src/jobs/background-job.scheduler"
 import { BackgroundJobWorker } from "../../src/jobs/background-job.worker";
 import { BackgroundJobHandlers } from "../../src/jobs/background-job.handlers";
 import { BookingService } from "../../src/booking/booking.service";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -37,14 +38,17 @@ beforeAll(async () => {
       plan: "PRO",
     },
   });
+  await ensureTestMembers(prisma, [{ id: userId }]);
   await prisma.room.create({
     data: {
       id: roomId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       name: "Background Job Room",
       floor: "TEST",
       capacity: 12,
       timeSlots: {
         create: {
+          organizationId: DEFAULT_ORGANIZATION_ID,
           dayOfWeek: getBangkokDateTime(startTime).dayOfWeek,
           openTime: "08:00",
           closeTime: "18:00",
@@ -82,6 +86,7 @@ integrationTest("concurrent schedulers and SKIP LOCKED workers execute each due 
   });
   await prisma.waitlistEntry.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId,
       roomId,
       startTime: new Date("2099-01-03T03:00:00.000Z"),
@@ -225,6 +230,7 @@ integrationTest("scheduled waitlist promotion uses booking policy and records a 
   if (!prisma) throw new Error("TEST_DATABASE_URL is required");
   const entry = await prisma.waitlistEntry.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId,
       roomId,
       startTime,
@@ -257,6 +263,7 @@ integrationTest("scheduled waitlist promotion uses booking policy and records a 
 
   const legacyEvent = await prisma.bookingEvent.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       bookingId: booking.id,
       roomId,
       actorType: "SYSTEM",
@@ -267,6 +274,6 @@ integrationTest("scheduled waitlist promotion uses booking policy and records a 
       metadata: { rollingDeploy: true },
     },
   });
-  const timeline = await new BookingService(prisma).getBookingTimeline(booking.id, "adminRole");
+  const timeline = await new BookingService(prisma).getBookingTimeline(booking.id, "adminRole", DEFAULT_ORGANIZATION_ID);
   expect(timeline.some(({ id }) => id === `booking-event:${legacyEvent.id}`)).toBe(true);
 });

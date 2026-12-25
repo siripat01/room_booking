@@ -6,6 +6,7 @@ import { BookingAlternativeService } from "../../src/booking/booking-alternative
 import { BookingSeriesService } from "../../src/booking/booking-series.service";
 import { addCalendarDays, getBangkokDateTime } from "../../src/lib/bangkok-time";
 import { RecurringEntitlementService } from "../../src/subscription/recurring-entitlement.service";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -33,7 +34,7 @@ const template = {
   attendees: 3,
   purpose: "Weekly planning",
 };
-const proActor = { userId: proUserId, role: "adminRole", correlationId: `series-${suffix}` };
+const proActor = { userId: proUserId, role: "adminRole", organizationId: DEFAULT_ORGANIZATION_ID, correlationId: `series-${suffix}` };
 
 beforeAll(async () => {
   if (!prisma) return;
@@ -62,6 +63,11 @@ beforeAll(async () => {
       },
     ],
   });
+  await ensureTestMembers(prisma, [
+    { id: proUserId, role: "adminRole" },
+    { id: freeUserId },
+    { id: blockerUserId },
+  ]);
   const timeSlots = [
     "SUNDAY",
     "MONDAY",
@@ -73,9 +79,10 @@ beforeAll(async () => {
   ].map((dayOfWeek) => ({ dayOfWeek: dayOfWeek as never, openTime: "00:00", closeTime: "24:00" }));
   await prisma.room.createMany({
     data: [
-      { id: roomId, name: "Series Room", floor: "TEST", capacity: 10, amenities: ["projector"] },
+      { id: roomId, organizationId: DEFAULT_ORGANIZATION_ID, name: "Series Room", floor: "TEST", capacity: 10, amenities: ["projector"] },
       {
         id: alternativeRoomId,
+        organizationId: DEFAULT_ORGANIZATION_ID,
         name: "Series Alternative",
         floor: "TEST",
         capacity: 10,
@@ -85,7 +92,7 @@ beforeAll(async () => {
   });
   await prisma.timeSlot.createMany({
     data: [roomId, alternativeRoomId].flatMap((id) =>
-      timeSlots.map((slot) => ({ roomId: id, ...slot })),
+      timeSlots.map((slot) => ({ roomId: id, organizationId: DEFAULT_ORGANIZATION_ID, ...slot })),
     ),
   });
 });
@@ -111,7 +118,7 @@ integrationTest("recurring preview and mutation require active Pro entitlement",
   if (!prisma) throw new Error("TEST_DATABASE_URL is required");
   const service = new BookingSeriesService(prisma);
   await expect(
-    service.preview(template, { userId: freeUserId, role: "userRole" }),
+    service.preview(template, { userId: freeUserId, role: "userRole", organizationId: DEFAULT_ORGANIZATION_ID }),
   ).rejects.toMatchObject({ code: "PRO_REQUIRED" });
 });
 
@@ -121,6 +128,7 @@ integrationTest("smart alternatives are deterministic and ordered by explainable
   const input = {
     userId: proUserId,
     userRole: "adminRole",
+    organizationId: DEFAULT_ORGANIZATION_ID,
     roomId,
     startTime: new Date(`${monday}T10:00:00.000+07:00`),
     endTime: new Date(`${monday}T11:00:00.000+07:00`),
@@ -144,6 +152,7 @@ integrationTest("preview reports conflicts and atomic creation leaves no partial
   const conflictStart = new Date(`${addCalendarDays(monday, 7)}T10:00:00.000+07:00`);
   const blocker = await prisma.booking.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId: blockerUserId,
       roomId,
       startTime: conflictStart,

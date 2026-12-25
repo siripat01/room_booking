@@ -120,6 +120,8 @@ model User {
   notificationPreference NotificationPreference?
   notificationJobs       NotificationJob[]
   lineLinkCodes          LineLinkCode[]
+  members                Member[]
+  invitations            Invitation[]
 
   role       String?
   isSystem   Boolean   @default(false) @map("is_system")
@@ -152,9 +154,65 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   impersonatedBy String?
+  activeOrganizationId String?
 
   @@index([userId])
   @@map("session")
+}
+
+model Organization {
+  id        String   @id
+  name      String
+  slug      String   @unique
+  logo      String?
+  metadata  String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  members     Member[]
+  invitations Invitation[]
+  rooms       Room[]
+  timeSlots   TimeSlot[]
+  closures    RoomClosure[]
+  bookings    Booking[]
+  bookingSeries BookingSeries[]
+  bookingEvents BookingEvent[]
+  waitlistEntries WaitlistEntry[]
+  devices     Device[]
+  auditLogs   AuditLog[]
+  notificationJobs NotificationJob[]
+
+  @@map("organization")
+}
+
+model Member {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String       @default("member")
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("member")
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           String?
+  status         String       @default("pending")
+  expiresAt      DateTime     @db.Timestamptz(3)
+  inviterId      String
+  inviter        User         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([organizationId])
+  @@index([email])
+  @@map("invitation")
 }
 
 model Account {
@@ -191,6 +249,8 @@ model Verification {
 
 model Room {
   id          String  @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   name        String
   description String?
   capacity    Int
@@ -217,11 +277,14 @@ model Room {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([amenities], type: Gin)
+  @@index([organizationId])
   @@map("rooms")
 }
 
 model TimeSlot {
   id     String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   roomId String @map("room_id")
   room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
@@ -234,6 +297,7 @@ model TimeSlot {
 
   @@unique([roomId, dayOfWeek])
   @@index([roomId])
+  @@index([organizationId])
   @@map("time_slots")
 }
 
@@ -243,6 +307,8 @@ model TimeSlot {
 
 model BookingSeries {
   id String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
   userId String @map("user_id")
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -266,11 +332,14 @@ model BookingSeries {
   @@index([userId, status, startDate])
   @@index([userId, createdAt])
   @@index([roomId, status, startDate])
+  @@index([organizationId])
   @@map("booking_series")
 }
 
 model Booking {
   id String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
   // Relations
   userId String @map("user_id")
@@ -330,11 +399,14 @@ model Booking {
   @@index([status, endTime])
   @@unique([seriesId, occurrenceDate])
   @@index([seriesId, startTime])
+  @@index([organizationId])
   @@map("bookings")
 }
 
 model BookingEvent {
   id        String  @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   bookingId String  @map("booking_id")
   booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   roomId    String  @map("room_id")
@@ -351,11 +423,14 @@ model BookingEvent {
 
   @@index([bookingId, createdAt])
   @@index([roomId, createdAt])
+  @@index([organizationId])
   @@map("booking_events")
 }
 
 model AuditLog {
   id             String           @id @default(uuid())
+  organizationId String?          @map("organization_id")
+  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   sourceEventId  String?          @unique @map("source_event_id")
   actorType      BookingActorType @map("actor_type")
   actorId        String?          @map("actor_id")
@@ -377,6 +452,7 @@ model AuditLog {
   @@index([roomId, createdAt])
   @@index([actorType, actorId, createdAt])
   @@index([createdAt, id])
+  @@index([organizationId, createdAt])
   @@map("audit_logs")
 }
 
@@ -436,6 +512,8 @@ model NotificationPreference {
 
 model NotificationJob {
   id                String                @id @default(uuid())
+  organizationId    String?               @map("organization_id")
+  organization      Organization?         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   userId            String                @map("user_id")
   user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   bookingId         String?               @map("booking_id")
@@ -461,6 +539,7 @@ model NotificationJob {
   @@index([status, updatedAt])
   @@index([userId, createdAt])
   @@index([bookingId, type])
+  @@index([organizationId])
   @@map("notification_jobs")
 }
 
@@ -484,6 +563,8 @@ model LineLinkCode {
 
 model Device {
   id String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
   // ผูกกับห้องแบบ 1-to-1 (nullable — device ไม่มีห้องได้)
   roomId String? @unique @map("room_id")
@@ -513,6 +594,7 @@ model Device {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([lastSeenAt])
+  @@index([organizationId])
   @@map("devices")
 }
 
@@ -544,6 +626,8 @@ model RateLimitBucket {
 
 model RoomClosure {
   id     String @id @default(uuid())
+  organizationId String @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   roomId String @map("room_id")
   // ไม่ทำ relation เพื่อให้ลบห้องได้อิสระ
   // ถ้าอยากทำ soft delete ค่อยเพิ่ม relation
@@ -559,6 +643,7 @@ model RoomClosure {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([roomId, date])
+  @@index([organizationId])
   @@map("room_closures")
 }
 
@@ -575,6 +660,8 @@ enum WaitlistStatus {
 
 model WaitlistEntry {
   id         String         @id @default(uuid())
+  organizationId String     @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   userId     String         @map("user_id")
   user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   roomId     String         @map("room_id")
@@ -589,5 +676,6 @@ model WaitlistEntry {
 
   @@index([userId])
   @@index([roomId, startTime, endTime, status])
+  @@index([organizationId])
   @@map("waitlist_entries")
 }

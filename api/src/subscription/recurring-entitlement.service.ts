@@ -62,7 +62,7 @@ export class RecurringEntitlementService {
     if (userIds.length === 0) return { series: 0, bookings: 0 };
     const series = await tx.bookingSeries.findMany({
       where: { userId: { in: userIds }, status: "ACTIVE" },
-      select: { id: true, roomId: true, status: true },
+      select: { id: true, roomId: true, status: true, organizationId: true },
     });
     if (series.length === 0) return { series: 0, bookings: 0 };
     const seriesIds = series.map(({ id }) => id);
@@ -72,7 +72,7 @@ export class RecurringEntitlementService {
         status: { in: ["PENDING", "CONFIRMED"] },
         startTime: { gte: now },
       },
-      select: { id: true, roomId: true, seriesId: true, status: true },
+      select: { id: true, roomId: true, seriesId: true, status: true, organizationId: true },
       orderBy: [{ startTime: "asc" }, { id: "asc" }],
     });
 
@@ -89,6 +89,7 @@ export class RecurringEntitlementService {
       });
       const event = await tx.bookingEvent.create({
         data: {
+          organizationId: booking.organizationId,
           bookingId: booking.id,
           roomId: booking.roomId,
           actorType: "SYSTEM",

@@ -9,11 +9,12 @@ const devices = new DeviceService(prisma);
 
 export const realtimeRoutes = new Elysia()
   .use(betterAuth)
-  .get("/realtime/events", ({ user, request, query }) =>
+  .get("/realtime/events", ({ user, request, query, organizationId, isOrgAdmin }) =>
     realtime.stream(
       {
         userId: user.id,
-        admin: user.role === "adminRole",
+        admin: user.role === "adminRole" || isOrgAdmin,
+        organizationId,
         roomId: query.roomId,
       },
       request,
@@ -31,7 +32,7 @@ export const realtimeRoutes = new Elysia()
     const device = await devices.authenticateDevice(id, deviceKey);
     if (!device?.roomId) return status(403);
     return realtime.stream(
-      { roomId: device.roomId, deviceId: device.id },
+      { roomId: device.roomId, deviceId: device.id, organizationId: device.organizationId },
       request,
       query.cursor,
     );

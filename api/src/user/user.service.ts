@@ -21,17 +21,24 @@ function withoutQrTokenHash<T extends { qrTokenHash: string | null }>(booking: T
 export class UserService {
   constructor(private readonly prisma: PrismaClient) {}
 
-  private async assertHumanUser(id: string) {
+  private async assertHumanUser(id: string, organizationId?: string) {
     const user = await this.prisma.user.findUnique({ where: { id }, select: { isSystem: true } });
     if (!user || user.isSystem) throw new Error("User not found");
+    if (organizationId) {
+      const membership = await this.prisma.member.findUnique({
+        where: { organizationId_userId: { organizationId, userId: id } },
+        select: { id: true },
+      });
+      if (!membership) throw new Error("User not found");
+    }
   }
 
-  async getUsers(params?: { search?: string; role?: string; isBanned?: boolean; page?: number; limit?: number }) {
+  async getUsers(organizationId: string, params?: { search?: string; role?: string; isBanned?: boolean; page?: number; limit?: number }) {
     const page = params?.page ?? 1;
     const limit = params?.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    const where: any = { isSystem: false };
+    const where: any = { isSystem: false, members: { some: { organizationId } } };
     if (params?.search) {
       where.OR = [
         { name: { contains: params.search, mode: "insensitive" } },
@@ -49,17 +56,17 @@ export class UserService {
     return { users, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
-  async getUserById(id: string) {
+  async getUserById(id: string, organizationId: string) {
     const user = await this.prisma.user.findFirst({
-      where: { id, isSystem: false },
+      where: { id, isSystem: false, members: { some: { organizationId } } },
       select: { ...USER_SELECT, updatedAt: true },
     });
     if (!user) throw new Error("User not found");
     return user;
   }
 
-  async updateUser(id: string, data: { name?: string; image?: string }) {
-    await this.assertHumanUser(id);
+  async updateUser(id: string, data: { name?: string; image?: string }, organizationId?: string) {
+    await this.assertHumanUser(id, organizationId);
     return this.prisma.user.update({
       where: { id },
       data,
@@ -67,7 +74,8 @@ export class UserService {
     });
   }
 
-  async deleteUser(id: string) {
+  async deleteUser(id: string, organizationId?: string) {
+    await this.assertHumanUser(id, organizationId);
     const user = await this.prisma.user.findUnique({
       where: { id },
       select: { id: true, isSystem: true, _count: { select: { bookings: true } } },
@@ -80,21 +88,21 @@ export class UserService {
     return { success: true };
   }
 
-  async getUserBookings(id: string, params?: { page?: number; limit?: number }) {
-    await this.assertHumanUser(id);
+  async getUserBookings(id: string, params?: { page?: number; limit?: number; organizationId?: string }) {
+    await this.assertHumanUser(id, params?.organizationId);
     const page = params?.page ?? 1;
     const limit = params?.limit ?? 20;
     const skip = (page - 1) * limit;
 
     const [bookings, total] = await Promise.all([
       this.prisma.booking.findMany({
-        where: { userId: id },
+        where: { userId: id, ...(params?.organizationId ? { organizationId: params.organizationId } : {}) },
         include: { room: { select: { name: true, floor: true } } },
         orderBy: { createdAt: "desc" },
         skip,
         take: limit,
       }),
-      this.prisma.booking.count({ where: { userId: id } }),
+      this.prisma.booking.count({ where: { userId: id, ...(params?.organizationId ? { organizationId: params.organizationId } : {}) } }),
     ]);
 
     return {
@@ -106,10 +114,10 @@ export class UserService {
     };
   }
 
-  async updateUserRole(userId: string, role: string) {
+  async updateUserRole(userId: string, role: string, organizationId?: string) {
     const allowed = ["userRole", "teacherRole", "adminRole"];
     if (!allowed.includes(role)) throw new Error("Invalid role");
-    await this.assertHumanUser(userId);
+    await this.assertHumanUser(userId, organizationId);
 
     return this.prisma.user.update({
       where: { id: userId },
@@ -118,8 +126,8 @@ export class UserService {
     });
   }
 
-  async banUser(userId: string, reason: string) {
-    await this.assertHumanUser(userId);
+  async banUser(userId: string, reason: string, organizationId?: string) {
+    await this.assertHumanUser(userId, organizationId);
     return this.prisma.user.update({
       where: { id: userId },
       data: { banned: true, banReason: reason },
@@ -127,8 +135,8 @@ export class UserService {
     });
   }
 
-  async unbanUser(userId: string) {
-    await this.assertHumanUser(userId);
+  async unbanUser(userId: string, organizationId?: string) {
+    await this.assertHumanUser(userId, organizationId);
     return this.prisma.user.update({
       where: { id: userId },
       data: { banned: false, banReason: null, banExpires: null },

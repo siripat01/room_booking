@@ -29,12 +29,12 @@ export const deviceRoutes = new Elysia()
   .use(betterAuth)
   .guard({ auth: true }, (app) =>
     app
-      .onBeforeHandle(({ user, status }) => {
-        if (user.role !== "adminRole") return status(403);
+      .onBeforeHandle(({ user, isOrgAdmin, status }) => {
+        if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
       })
-      .get("/devices", () => deviceService.getAllDevices())
-      .get("/devices/:id", ({ params: { id } }) => deviceService.getDeviceById(id))
-      .post("/devices", ({ body, user, request }) => deviceService.createDevice(body, {
+      .get("/devices", ({ organizationId }) => deviceService.getAllDevices(organizationId))
+      .get("/devices/:id", ({ params: { id }, organizationId }) => deviceService.getDeviceById(id, new Date(), organizationId))
+      .post("/devices", ({ body, user, request, organizationId }) => deviceService.createDevice({ ...body, organizationId }, {
         type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
       }), {
         body: t.Object({
@@ -43,30 +43,30 @@ export const deviceRoutes = new Elysia()
           isActive: t.Optional(t.Boolean()),
         }),
       })
-      .put("/devices/:id", ({ params: { id }, body, user, request }) => deviceService.updateDevice(id, body, {
+      .put("/devices/:id", ({ params: { id }, body, user, request, organizationId }) => deviceService.updateDevice(id, body, {
         type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
-      }), {
+      }, organizationId), {
         body: t.Object({
           name: t.Optional(t.String({ minLength: 1, maxLength: 120 })),
           roomId: t.Optional(t.Nullable(t.String())),
         }),
       })
-      .post("/devices/:id/rotate-key", ({ params: { id }, user, request }) => deviceService.rotateDeviceKey(id, {
+      .post("/devices/:id/rotate-key", ({ params: { id }, user, request, organizationId }) => deviceService.rotateDeviceKey(id, {
         type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
-      }))
-      .post("/devices/:id/revoke", ({ params: { id }, user, request }) => deviceService.revokeDevice(id, {
+      }, organizationId))
+      .post("/devices/:id/revoke", ({ params: { id }, user, request, organizationId }) => deviceService.revokeDevice(id, {
         type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
-      }))
-      .post("/devices/:id/reactivate", ({ params: { id }, user, request }) => deviceService.reactivateDevice(id, {
+      }, organizationId))
+      .post("/devices/:id/reactivate", ({ params: { id }, user, request, organizationId }) => deviceService.reactivateDevice(id, {
         type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
-      }))
-      .delete("/devices/:id", ({ params: { id }, user, request }) => deviceService.deleteDevice(id, {
+      }, organizationId))
+      .delete("/devices/:id", ({ params: { id }, user, request, organizationId }) => deviceService.deleteDevice(id, {
         type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
-      }))
-      .post("/devices/:id/generate-pairing", ({ params: { id }, user, request }) =>
+      }, organizationId))
+      .post("/devices/:id/generate-pairing", ({ params: { id }, user, request, organizationId }) =>
         deviceService.generatePairingCode(id, {
           type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request),
-        })),
+        }, organizationId)),
   )
   .post("/devices/pair", async ({ body, status, request, set }) => {
     const ipLimit = await isRateLimited("device-pair-ip", clientIp(request), 10, 300);

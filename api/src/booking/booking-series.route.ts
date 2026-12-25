@@ -2,6 +2,7 @@ import Elysia, { t } from "elysia";
 import prisma from "../../libs/db";
 import { requestCorrelationId } from "../lib/request-correlation";
 import { betterAuth } from "../middleware/auth.middleware";
+import { effectiveRole } from "../tenant/tenant";
 import { isBookingSeriesError } from "./booking-series.errors";
 import { BookingSeriesService } from "./booking-series.service";
 
@@ -38,10 +39,16 @@ const templatePatchBody = t.Object({
   purpose: t.Optional(t.Nullable(t.String({ maxLength: 500 }))),
 });
 
-function actor(user: { id: string; role?: string | null }, request: Request) {
+function actor(
+  user: { id: string; role?: string | null },
+  request: Request,
+  organizationId: string,
+  isOrgAdmin: boolean,
+) {
   return {
     userId: user.id,
-    role: user.role ?? "userRole",
+    role: effectiveRole(user.role, isOrgAdmin),
+    organizationId,
     correlationId: requestCorrelationId(request),
   };
 }
@@ -64,25 +71,25 @@ export const bookingSeriesRoutes = new Elysia({ prefix: "/booking-series" })
       conflicts: error.conflicts,
     });
   })
-  .get("/", ({ user, request }) => service.list(actor(user, request)), { auth: true })
-  .post("/preview", ({ user, request, body }) => service.preview(body, actor(user, request)), {
+  .get("/", ({ user, request, organizationId, isOrgAdmin }) => service.list(actor(user, request, organizationId, isOrgAdmin)), { auth: true })
+  .post("/preview", ({ user, request, body, organizationId, isOrgAdmin }) => service.preview(body, actor(user, request, organizationId, isOrgAdmin)), {
     auth: true,
     body: templateBody,
   })
-  .post("/", ({ user, request, body }) => service.create(body, actor(user, request)), {
+  .post("/", ({ user, request, body, organizationId, isOrgAdmin }) => service.create(body, actor(user, request, organizationId, isOrgAdmin)), {
     auth: true,
     body: templateBody,
   })
-  .get("/:seriesId", ({ user, request, params }) =>
-    service.getById(params.seriesId, actor(user, request)), { auth: true })
+  .get("/:seriesId", ({ user, request, params, organizationId, isOrgAdmin }) =>
+    service.getById(params.seriesId, actor(user, request, organizationId, isOrgAdmin)), { auth: true })
   .patch(
     "/:seriesId",
-    ({ user, request, params, body }) =>
+    ({ user, request, params, body, organizationId, isOrgAdmin }) =>
       service.editSeries(
         params.seriesId,
         body.scope,
         body.patch,
-        actor(user, request),
+        actor(user, request, organizationId, isOrgAdmin),
         body.fromBookingId,
       ),
     {
@@ -96,11 +103,11 @@ export const bookingSeriesRoutes = new Elysia({ prefix: "/booking-series" })
   )
   .post(
     "/:seriesId/cancel",
-    ({ user, request, params, body }) =>
+    ({ user, request, params, body, organizationId, isOrgAdmin }) =>
       service.cancelSeries(
         params.seriesId,
         body.scope,
-        actor(user, request),
+        actor(user, request, organizationId, isOrgAdmin),
         body.fromBookingId,
       ),
     {
@@ -113,12 +120,12 @@ export const bookingSeriesRoutes = new Elysia({ prefix: "/booking-series" })
   )
   .patch(
     "/:seriesId/occurrences/:bookingId",
-    ({ user, request, params, body }) =>
+    ({ user, request, params, body, organizationId, isOrgAdmin }) =>
       service.editOccurrence(
         params.seriesId,
         params.bookingId,
         body,
-        actor(user, request),
+        actor(user, request, organizationId, isOrgAdmin),
       ),
     {
       auth: true,
@@ -134,11 +141,11 @@ export const bookingSeriesRoutes = new Elysia({ prefix: "/booking-series" })
   )
   .delete(
     "/:seriesId/occurrences/:bookingId",
-    ({ user, request, params }) =>
+    ({ user, request, params, organizationId, isOrgAdmin }) =>
       service.cancelOccurrence(
         params.seriesId,
         params.bookingId,
-        actor(user, request),
+        actor(user, request, organizationId, isOrgAdmin),
       ),
     { auth: true },
   );
