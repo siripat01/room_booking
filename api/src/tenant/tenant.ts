@@ -32,6 +32,27 @@ export function isTenantAdmin(userRole: string | null | undefined, membershipRol
   return userRole === "adminRole" || isOrgAdminRole(membershipRole);
 }
 
+export function canCreateOrganization(
+  userRole: string | null | undefined,
+  membershipRoleList: Array<string | null | undefined>,
+): boolean {
+  if (userRole === "adminRole") return true;
+  return membershipRoleList.some((role) => isOrgAdminRole(role));
+}
+
+export async function userCanCreateOrganization(
+  prisma: PrismaClient,
+  userId: string,
+  userRole?: string | null,
+): Promise<boolean> {
+  if (userRole === "adminRole") return true;
+  const memberships = await prisma.member.findMany({
+    where: { userId },
+    select: { role: true },
+  });
+  return canCreateOrganization(userRole, memberships.map((membership) => membership.role));
+}
+
 export function effectiveRole(userRole: string | null | undefined, isOrgAdmin: boolean): string {
   if (isOrgAdmin) return "adminRole";
   return userRole ?? "userRole";

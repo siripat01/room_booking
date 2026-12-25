@@ -3,6 +3,7 @@ import {
   DEFAULT_ORGANIZATION_ID,
   ensureDefaultOrganization,
   isOrgAdminRole,
+  userCanCreateOrganization,
 } from "./tenant";
 
 export class OrganizationService {
@@ -56,10 +57,15 @@ export class OrganizationService {
     });
   }
 
+  canCreate(userId: string, userRole?: string | null) {
+    return userCanCreateOrganization(this.prisma, userId, userRole);
+  }
+
   async createOrganization(input: {
     name: string;
     slug: string;
     ownerUserId: string;
+    sessionId?: string;
   }) {
     const slug = input.slug.trim().toLowerCase();
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
@@ -84,6 +90,12 @@ export class OrganizationService {
           role: "owner",
         },
       });
+      if (input.sessionId) {
+        await tx.session.updateMany({
+          where: { id: input.sessionId, userId: input.ownerUserId },
+          data: { activeOrganizationId: organization.id },
+        });
+      }
       return organization;
     });
   }

@@ -64,11 +64,34 @@ export function Navbar({ user }: NavbarProps) {
     router.invalidate();
   }
 
+  async function createOrganization() {
+    const name = window.prompt("Organization name");
+    if (!name?.trim()) return;
+    const slug = window.prompt("Organization slug", name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
+    if (!slug?.trim()) return;
+    const response = await fetch(apiUrl("/api/organizations"), {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: name.trim(), slug: slug.trim() }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      toast.error(body?.error ?? "Unable to create organization");
+      return;
+    }
+    await queryClient.clear();
+    toast.success("Organization created");
+    router.invalidate();
+  }
+
   const initials = user?.name
     ? user.name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2)
     : "?";
 
   const isAdmin = Boolean(user?.isAdmin) || user?.role === "adminRole";
+  const canCreateOrganization = isAdmin
+    || organizations.some((organization) => organization.role === "owner" || organization.role === "admin");
   const isTeacher = user?.role === "teacherRole";
   const isPro = (user as any)?.plan === "PRO";
   const organizationName = user?.organizationName ?? currentOrganization?.name;
@@ -105,6 +128,14 @@ export function Navbar({ user }: NavbarProps) {
                   {organization.id === (user.organizationId ?? currentOrganization?.id) ? " · current" : ""}
                 </DropdownMenuItem>
               ))}
+              {canCreateOrganization && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => void createOrganization()} className="cursor-pointer">
+                    Create organization
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}

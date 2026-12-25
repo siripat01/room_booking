@@ -7,6 +7,7 @@ import { ac, teacherRole, userRole, adminRole } from "./permission";
 import {
   DEFAULT_ORGANIZATION_ID,
   ensureMembership,
+  userCanCreateOrganization,
 } from "../src/tenant/tenant";
 
 const isProd = process.env.NODE_ENV === "production";
@@ -47,8 +48,8 @@ export const auth = betterAuth({
     }),
     organization({
       allowUserToCreateOrganization: async (user) => {
-        const record = user as { role?: string | null };
-        return record.role === "adminRole";
+        const record = user as { id: string; role?: string | null };
+        return userCanCreateOrganization(prisma, record.id, record.role);
       },
       disableOrganizationDeletion: true,
       creatorRole: "owner",

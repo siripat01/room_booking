@@ -192,14 +192,19 @@ Server authorization filters every tenant resource by the active organization,
 including admin routes, kiosk/device routes, SSE, reports, and background jobs.
 A kiosk can check in only a booking from the same organization as the device.
 Organization owners and admins manage that organization's rooms, devices, and
-members. Platform `adminRole` remains a global operator role. Cross-tenant IDs
-are treated as not found.
+members. They can also create additional organizations. The creator becomes the
+owner of the new organization, and the new tenant starts empty so it does not
+expose another organization's rooms, bookings, or devices. Members who are not
+organization admins cannot create organizations. Platform `adminRole` remains a
+global operator role and can also create organizations. Cross-tenant IDs are
+treated as not found.
 
 Migration `20261225000000_multi_tenant_organization` creates the tenant tables,
 inserts the default organization, backfills existing rows, and attaches every
-current user as a member. New sign-ups currently auto-join that default
-organization. The web UI shows only the active organization's data and lets a
-member switch organizations when they belong to more than one.
+current user as a member. New sign-ups auto-join that default organization so
+the existing single-organization deployment keeps working. The web UI shows
+only the active organization's data and lets a member switch organizations when
+they belong to more than one.
 
 ## Recurring bookings, real-time status, and alternatives
 
@@ -466,9 +471,9 @@ placeholders only after verifying the deployed flow.
 
 - Organization-level billing is not implemented. Individual Free/Pro Stripe
   subscriptions remain the only billing model.
-- New users currently auto-join the default organization so the existing
-  single-organization deployment keeps working. Invitation-only membership is a
-  product decision, not the current behavior.
+- New users auto-join the default organization so the existing
+  single-organization deployment keeps working. Membership is not
+  invitation-only.
 - Reports exist, but the full operational metric set—duration-based occupancy,
   no-show rate, approval latency, actual-versus-reserved use, and device uptime—
   is not yet complete.

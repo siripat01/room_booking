@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  canCreateOrganization,
   effectiveRole,
   isOrgAdminRole,
   isTenantAdmin,
@@ -29,5 +30,13 @@ describe("tenant authorization helpers", () => {
 
   test("membershipRoles splits Better Auth multi-role values", () => {
     expect(membershipRoles("owner, admin")).toEqual(["owner", "admin"]);
+  });
+
+  test("organization admins and platform admins can create organizations", () => {
+    expect(canCreateOrganization("userRole", ["owner"])).toBe(true);
+    expect(canCreateOrganization("teacherRole", ["member", "admin"])).toBe(true);
+    expect(canCreateOrganization("adminRole", ["member"])).toBe(true);
+    expect(canCreateOrganization("userRole", ["member"])).toBe(false);
+    expect(canCreateOrganization("userRole", [])).toBe(false);
   });
 });

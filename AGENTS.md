@@ -259,9 +259,15 @@ production incident resolved.
   and background jobs enforce tenant isolation on the server. Cross-tenant
   resource IDs return not found. A kiosk cannot check in another organization's
   QR.
-- Organization owners/admins manage their tenant. Platform `adminRole` remains
-  a global operator. Ban, unban, delete, and global role changes stay
-  `adminRole`-only because they affect the user across organizations.
+- Organization owners/admins manage their tenant and can create additional
+  organizations. The creator becomes the owner of the new organization. A new
+  organization starts empty and does not inherit another tenant's data.
+  Members who are not organization admins cannot create organizations.
+- New users auto-join the default organization. Membership is not
+  invitation-only.
+- Platform `adminRole` remains a global operator. Ban, unban, delete, and
+  global role changes stay `adminRole`-only because they affect the user
+  across organizations.
 - Individual Stripe billing is unchanged.
 
 ### Optional Flagship: Smart Occupancy — Not started and not required
@@ -428,8 +434,8 @@ user-owned unless the user explicitly places them in scope.
 
 ## Recommended Next Session
 
-1. Decide whether new users should keep auto-joining the default organization
-   or require an invitation before they can see tenant data.
+1. Keep new-user auto-join to the default organization unless product
+   direction later switches membership to invitation-only.
 2. Complete operational reporting metrics using booking time and explicit
    `Asia/Bangkok` date boundaries.
 3. Keep optional Smart Occupancy out of scope unless the user explicitly starts it.

@@ -25,13 +25,15 @@ export const organizationRoutes = new Elysia({ prefix: "/organizations" })
     auth: true,
     body: t.Object({ organizationId: t.String({ minLength: 1, maxLength: 80 }) }),
   })
-  .post("/", async ({ user, body, status }) => {
-    if (user.role !== "adminRole") return status(403, { error: "Forbidden" });
+  .post("/", async ({ user, session, body, status }) => {
+    const allowed = await organizations.canCreate(user.id, user.role);
+    if (!allowed) return status(403, { error: "Forbidden" });
     try {
       return await organizations.createOrganization({
         name: body.name,
         slug: body.slug,
         ownerUserId: user.id,
+        sessionId: session?.id,
       });
     } catch (error) {
       return status(400, { error: error instanceof Error ? error.message : "Unable to create organization" });
