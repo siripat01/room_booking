@@ -17,6 +17,7 @@ type PolicyClient = Pick<
 export type BookingPolicyInput = {
   userId: string;
   roomId: string;
+  organizationId: string;
   startTime: Date;
   endTime: Date;
   attendees: number;
@@ -60,9 +61,9 @@ export class BookingPolicyService {
     this.validateTimeRange(input);
 
     const [room, user] = await Promise.all([
-      client.room.findUnique({
-        where: { id: input.roomId },
-        select: { id: true, name: true, isActive: true, capacity: true, allowedRoles: true, autoApprove: true },
+      client.room.findFirst({
+        where: { id: input.roomId, organizationId: input.organizationId },
+        select: { id: true, name: true, isActive: true, capacity: true, allowedRoles: true, autoApprove: true, organizationId: true },
       }),
       client.user.findUnique({
         where: { id: input.userId },
@@ -121,7 +122,7 @@ export class BookingPolicyService {
     }
 
     const slot = await client.timeSlot.findFirst({
-      where: { roomId: input.roomId, dayOfWeek: start.dayOfWeek, isActive: true },
+      where: { roomId: input.roomId, organizationId: input.organizationId, dayOfWeek: start.dayOfWeek, isActive: true },
       select: { openTime: true, closeTime: true },
     });
     if (!slot) {
@@ -136,7 +137,7 @@ export class BookingPolicyService {
     }
 
     const closures = await client.roomClosure.findMany({
-      where: { roomId: input.roomId, date: bangkokDateAsUtcDate(start.date) },
+      where: { roomId: input.roomId, organizationId: input.organizationId, date: bangkokDateAsUtcDate(start.date) },
       select: { allDay: true, startTime: true, endTime: true, reason: true },
     });
 
@@ -181,11 +182,12 @@ export class BookingPolicyService {
       isAdmin
         ? Promise.resolve(0)
         : client.booking.count({
-            where: { userId: input.userId, status: { in: [...ACTIVE_BOOKING_STATUSES] }, ...exclusion },
+            where: { userId: input.userId, organizationId: input.organizationId, status: { in: [...ACTIVE_BOOKING_STATUSES] }, ...exclusion },
           }),
       client.booking.findFirst({
         where: {
           userId: input.userId,
+          organizationId: input.organizationId,
           status: { in: [...ACTIVE_BOOKING_STATUSES] },
           startTime: { lt: input.endTime },
           endTime: { gt: input.startTime },
@@ -196,6 +198,7 @@ export class BookingPolicyService {
       client.booking.findFirst({
         where: {
           roomId: input.roomId,
+          organizationId: input.organizationId,
           status: { in: [...ACTIVE_BOOKING_STATUSES] },
           startTime: { lt: input.endTime },
           endTime: { gt: input.startTime },

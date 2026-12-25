@@ -30,6 +30,7 @@ export type BookingOccurrencePatch = {
 export type BookingSeriesActor = {
   userId: string;
   role: string;
+  organizationId: string;
   correlationId?: string;
 };
 

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminUsersQuery, type AdminUser } from "../../lib/queries";
-import { app } from "../../lib/api";
+import { apiUrl, app } from "../../lib/api";
 import { roleLabel, type UserRole } from "../../lib/useCurrentUser";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -31,6 +31,7 @@ function AdminUsersPage() {
   const [page, setPage] = useState(1);
   const [banTarget, setBanTarget] = useState<AdminUser | null>(null);
   const [banReason, setBanReason] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -83,6 +84,27 @@ function AdminUsersPage() {
     onError: () => toast.error("Failed to unban user"),
   });
 
+  const addMemberMutation = useMutation({
+    mutationFn: async (email: string) => {
+      const response = await fetch(apiUrl("/api/organizations/members"), {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, role: "member" }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error((body as { error?: string }).error ?? "Unable to add member");
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin", "users"] });
+      setMemberEmail("");
+      toast.success("Member added to this organization");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
   const from = total === 0 ? 0 : (page - 1) * 20 + 1;
   const to = Math.min(page * 20, total);
 
@@ -93,8 +115,26 @@ function AdminUsersPage() {
     <div className="p-4 sm:p-8">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Users</h1>
-        <p className="text-muted-foreground text-sm mt-0.5">Manage user roles and access</p>
+        <p className="text-muted-foreground text-sm mt-0.5">Manage members of the active organization</p>
       </div>
+
+      <form
+        className="flex flex-col sm:flex-row gap-2 max-w-xl mb-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (memberEmail.trim()) addMemberMutation.mutate(memberEmail.trim());
+        }}
+      >
+        <Input
+          placeholder="Add existing user by email"
+          value={memberEmail}
+          onChange={(e) => setMemberEmail(e.target.value)}
+          className="border-slate-200 bg-white"
+        />
+        <Button type="submit" disabled={addMemberMutation.isPending || !memberEmail.trim()}>
+          Add member
+        </Button>
+      </form>
 
       <div className="relative max-w-sm mb-5">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />

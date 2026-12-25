@@ -16,7 +16,7 @@ export const Route = createFileRoute("/admin")({
     try {
       const user = await queryClient.ensureQueryData(sessionQuery());
       if (!user) throw redirect({ to: "/", search: { redirect: location.pathname } });
-      if (!user.isAdmin) throw redirect({ to: "/home" });
+      if (!user.isAdmin && !user.isOrgAdmin) throw redirect({ to: "/home" });
     } catch (e: any) {
       if (e?.isRedirect) throw e;
       throw redirect({ to: "/", search: { redirect: location.pathname } });

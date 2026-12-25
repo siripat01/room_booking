@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import type Stripe from "stripe";
 import { PrismaClient } from "../../generated/prisma/client";
 import { StripeWebhookService } from "../../src/subscription/stripe-webhook.service";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -43,9 +44,11 @@ beforeAll(async () => {
       stripeCustomerId: customerId,
     },
   });
+  await ensureTestMembers(prisma, [{ id: userId }]);
   await prisma.room.create({
     data: {
       id: roomId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       name: "Stripe Entitlement Room",
       floor: "TEST",
       capacity: 4,
@@ -102,6 +105,7 @@ integrationTest("subscription cancellation and deletion are idempotent", async (
 
   const series = await prisma.bookingSeries.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId,
       roomId,
       startDate: new Date("2099-01-05T00:00:00.000Z"),
@@ -112,6 +116,7 @@ integrationTest("subscription cancellation and deletion are idempotent", async (
       attendees: 2,
       bookings: {
         create: {
+          organizationId: DEFAULT_ORGANIZATION_ID,
           userId,
           roomId,
           occurrenceDate: new Date("2099-01-05T00:00:00.000Z"),

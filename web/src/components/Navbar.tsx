@@ -1,6 +1,9 @@
 import { Link, useRouter } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "../lib/auth";
 import { roleLabel, type UserRole } from "../lib/useCurrentUser";
+import { apiUrl } from "../lib/api";
+import { currentOrganizationQuery, organizationsQuery } from "../lib/queries";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -10,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Badge } from "./ui/badge";
-import { CalendarDays, Home, LogOut, Settings, User, Zap } from "lucide-react";
+import { Building2, CalendarDays, Home, LogOut, Settings, User, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 interface NavbarProps {
@@ -19,11 +22,23 @@ interface NavbarProps {
     email: string;
     image?: string | null;
     role?: UserRole | string | null;
+    isAdmin?: boolean;
+    organizationId?: string | null;
+    organizationName?: string | null;
   } | null;
 }
 
 export function Navbar({ user }: NavbarProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const { data: organizations = [] } = useQuery({
+    ...organizationsQuery(),
+    enabled: Boolean(user),
+  });
+  const { data: currentOrganization } = useQuery({
+    ...currentOrganizationQuery(),
+    enabled: Boolean(user),
+  });
 
   async function handleSignOut() {
     await authClient.signOut();
@@ -32,13 +47,54 @@ export function Navbar({ user }: NavbarProps) {
     router.navigate({ to: "/" });
   }
 
+  async function switchOrganization(organizationId: string) {
+    if (organizationId === (user?.organizationId ?? currentOrganization?.id)) return;
+    const response = await fetch(apiUrl("/api/organizations/active"), {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ organizationId }),
+    });
+    if (!response.ok) {
+      toast.error("Unable to switch organization");
+      return;
+    }
+    await queryClient.clear();
+    toast.success("Switched organization");
+    router.invalidate();
+  }
+
+  async function createOrganization() {
+    const name = window.prompt("Organization name");
+    if (!name?.trim()) return;
+    const slug = window.prompt("Organization slug", name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
+    if (!slug?.trim()) return;
+    const response = await fetch(apiUrl("/api/organizations"), {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: name.trim(), slug: slug.trim() }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      toast.error(body?.error ?? "Unable to create organization");
+      return;
+    }
+    await queryClient.clear();
+    toast.success("Organization created");
+    router.invalidate();
+  }
+
   const initials = user?.name
     ? user.name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2)
     : "?";
 
-  const isAdmin = user?.role === "adminRole";
+  const isAdmin = Boolean(user?.isAdmin) || user?.role === "adminRole";
+  const canCreateOrganization = isAdmin
+    || organizations.some((organization) => organization.role === "owner" || organization.role === "admin");
   const isTeacher = user?.role === "teacherRole";
   const isPro = (user as any)?.plan === "PRO";
+  const organizationName = user?.organizationName ?? currentOrganization?.name;
 
   return (
     <header className="border-b bg-background sticky top-0 z-40">
@@ -52,6 +108,37 @@ export function Navbar({ user }: NavbarProps) {
           </div>
           <span className="hidden sm:inline">Room Booking</span>
         </Link>
+
+        {user && organizations.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm text-muted-foreground hover:text-foreground hover:bg-accent">
+                <Building2 className="w-4 h-4" />
+                <span className="max-w-36 truncate">{organizationName ?? "Organization"}</span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              {organizations.map((organization) => (
+                <DropdownMenuItem
+                  key={organization.id}
+                  onClick={() => void switchOrganization(organization.id)}
+                  className="cursor-pointer"
+                >
+                  {organization.name}
+                  {organization.id === (user.organizationId ?? currentOrganization?.id) ? " · current" : ""}
+                </DropdownMenuItem>
+              ))}
+              {canCreateOrganization && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => void createOrganization()} className="cursor-pointer">
+                    Create organization
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         {/* Nav links */}
         <nav className="flex items-center gap-1">

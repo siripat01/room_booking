@@ -10,6 +10,7 @@ import {
   type NotificationProvider,
 } from "../../src/notification/notification.types";
 import { NotificationWorker } from "../../src/notification/notification.worker";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -55,12 +56,14 @@ beforeAll(async () => {
       notificationPreference: { create: {} },
     },
   });
+  await ensureTestMembers(prisma, [{ id: userId }]);
   await prisma.room.create({
-    data: { id: roomId, name: "Notification Room", floor: "TEST", capacity: 10, isActive: true },
+    data: { id: roomId, organizationId: DEFAULT_ORGANIZATION_ID, name: "Notification Room", floor: "TEST", capacity: 10, isActive: true },
   });
   await prisma.booking.create({
     data: {
       id: bookingId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId,
       roomId,
       startTime,

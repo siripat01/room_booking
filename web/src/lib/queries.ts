@@ -6,6 +6,16 @@ const THIRTY_SECONDS = 30_000;
 const FIVE_MINUTES = 5 * 60_000;
 const THIRTY_MINUTES = 30 * 60_000;
 
+export type OrganizationSummary = {
+  id: string;
+  name: string;
+  slug: string;
+  logo?: string | null;
+  role: string;
+  membershipId: string;
+  isOrgAdmin?: boolean;
+};
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 export const sessionQuery = () => ({
@@ -16,19 +26,50 @@ export const sessionQuery = () => ({
     if (!s.data?.user) return null;
     const u = s.data.user as any;
     const role: UserRole = u.role ?? "userRole";
+    let organization: OrganizationSummary | null = null;
+    try {
+      const response = await fetch(apiUrl("/api/organizations/current"), { credentials: "include" });
+      if (response.ok) organization = await response.json() as OrganizationSummary;
+    } catch {
+      organization = null;
+    }
+    const isOrgAdmin = Boolean(organization?.isOrgAdmin) || role === "adminRole";
     return {
       id: u.id as string,
       name: u.name as string,
       email: u.email as string,
       image: u.image as string | null,
       role,
-      isAdmin: role === "adminRole",
+      isAdmin: isOrgAdmin,
       isTeacher: role === "teacherRole",
       isStudent: role === "userRole",
       banned: (u.banned as boolean | null) ?? false,
       banReason: (u.banReason as string | null) ?? null,
       plan: (u.plan as string | null) ?? "FREE",
+      organizationId: organization?.id ?? null,
+      organizationName: organization?.name ?? null,
+      isOrgAdmin,
     };
+  },
+  staleTime: FIVE_MINUTES,
+});
+
+export const organizationsQuery = () => ({
+  queryKey: ["organizations"],
+  queryFn: async () => {
+    const response = await fetch(apiUrl("/api/organizations"), { credentials: "include" });
+    if (!response.ok) throw new Error("Failed to load organizations");
+    return response.json() as Promise<OrganizationSummary[]>;
+  },
+  staleTime: FIVE_MINUTES,
+});
+
+export const currentOrganizationQuery = () => ({
+  queryKey: ["organizations", "current"],
+  queryFn: async () => {
+    const response = await fetch(apiUrl("/api/organizations/current"), { credentials: "include" });
+    if (!response.ok) throw new Error("Failed to load the active organization");
+    return response.json() as Promise<OrganizationSummary>;
   },
   staleTime: FIVE_MINUTES,
 });

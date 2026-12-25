@@ -27,6 +27,7 @@ export type BookingActor = {
 type CreateBookingData = {
   userId: string;
   roomId: string;
+  organizationId: string;
   startTime: Date;
   endTime: Date;
   attendees: number;
@@ -84,6 +85,7 @@ export class BookingService {
 
         const created = await tx.booking.create({
           data: {
+            organizationId: data.organizationId,
             userId: data.userId,
             roomId: data.roomId,
             startTime: data.startTime,
@@ -140,12 +142,14 @@ export class BookingService {
     }
   }
 
-  async getBookings(userId: string, role: string, params?: { status?: string; roomId?: string; userId?: string; date?: string; page?: number; limit?: number; forSelf?: boolean; search?: string }) {
+  async getBookings(userId: string, role: string, params?: { status?: string; roomId?: string; userId?: string; date?: string; page?: number; limit?: number; forSelf?: boolean; search?: string; organizationId: string }) {
     const isAdmin = role === "adminRole";
     const page = params?.page ?? 1;
     const limit = params?.limit ?? 20;
     const skip = (page - 1) * limit;
-    const where: any = (isAdmin && !params?.forSelf) ? {} : { userId };
+    const organizationId = params?.organizationId;
+    if (!organizationId) throw new Error("Organization is required");
+    const where: any = (isAdmin && !params?.forSelf) ? { organizationId } : { userId, organizationId };
     if (params?.status) {
       const statuses = params.status.split(",").map((s) => s.trim()).filter(Boolean);
       where.status = statuses.length === 1 ? statuses[0] : { in: statuses };
@@ -191,9 +195,9 @@ export class BookingService {
     };
   }
 
-  async getBookingById(id: string, userId: string, role: string) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id },
+  async getBookingById(id: string, userId: string, role: string, organizationId: string) {
+    const booking = await this.prisma.booking.findFirst({
+      where: { id, organizationId },
       include: {
         room: true,
         user: { select: { name: true, email: true, image: true } },
@@ -204,16 +208,16 @@ export class BookingService {
     return { ...withoutQrTokenHash(booking), checkInWindow: this.checkInPolicy.getWindow(booking.startTime) };
   }
 
-  async getBookingTimeline(id: string, role: string) {
+  async getBookingTimeline(id: string, role: string, organizationId: string) {
     if (role !== "adminRole") throw new Error("Unauthorized");
-    const booking = await this.prisma.booking.findUnique({
-      where: { id },
+    const booking = await this.prisma.booking.findFirst({
+      where: { id, organizationId },
       select: { id: true },
     });
     if (!booking) throw new Error("Booking not found");
     const [audits, bookingEvents] = await Promise.all([
       this.prisma.auditLog.findMany({
-        where: { bookingId: id },
+        where: { bookingId: id, organizationId },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         take: 200,
         select: {
@@ -230,7 +234,7 @@ export class BookingService {
         },
       }),
       this.prisma.bookingEvent.findMany({
-        where: { bookingId: id },
+        where: { bookingId: id, organizationId },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         take: 200,
       }),
@@ -256,8 +260,8 @@ export class BookingService {
       .map(({ sourceEventId: _sourceEventId, ...event }) => event);
   }
 
-  async cancelBooking(id: string, userId: string, role: string, cancelReason?: string, correlationId?: string) {
-    const booking = await this.prisma.booking.findUnique({ where: { id } });
+  async cancelBooking(id: string, userId: string, role: string, cancelReason?: string, correlationId?: string, organizationId?: string) {
+    const booking = await this.prisma.booking.findFirst({ where: { id, ...(organizationId ? { organizationId } : {}) } });
     if (!booking) throw new Error("Booking not found");
     if (role !== "adminRole" && booking.userId !== userId) throw new Error("Unauthorized");
 
@@ -267,6 +271,7 @@ export class BookingService {
       this.userActor(userId, role, correlationId),
       { cancelledAt: new Date(), cancelReason },
       cancelReason ? { reason: cancelReason } : undefined,
+      organizationId,
     );
     await this.promoteWaitlist(booking.roomId, booking.startTime, booking.endTime, {
       type: "SYSTEM",
@@ -276,24 +281,27 @@ export class BookingService {
     return updated;
   }
 
-  async approveBooking(id: string, adminId: string, correlationId?: string) {
+  async approveBooking(id: string, adminId: string, correlationId?: string, organizationId?: string) {
     const updated = await this.transitionBooking(
       id,
       "CONFIRMED",
       { type: "ADMIN", id: adminId, correlationId },
       { approvedAt: new Date(), approvedBy: adminId },
+      undefined,
+      organizationId,
     );
     await this.notifications.safelyEnqueueConfirmedBooking(updated.id);
     return updated;
   }
 
-  async rejectBooking(id: string, adminId: string, reason: string, correlationId?: string) {
+  async rejectBooking(id: string, adminId: string, reason: string, correlationId?: string, organizationId?: string) {
     const updated = await this.transitionBooking(
       id,
       "REJECTED",
       { type: "ADMIN", id: adminId, correlationId },
       { rejectedReason: reason },
       { reason },
+      organizationId,
     );
     await this.notifications.safelyEnqueueBooking("BOOKING_REJECTED", updated.id);
     await this.promoteWaitlist(updated.roomId, updated.startTime, updated.endTime, {
@@ -304,22 +312,22 @@ export class BookingService {
     return updated;
   }
 
-  async forceDeleteBooking(id: string, adminId: string, correlationId?: string) {
-    const booking = await this.prisma.booking.findUnique({ where: { id } });
+  async forceDeleteBooking(id: string, adminId: string, correlationId?: string, organizationId?: string) {
+    const booking = await this.prisma.booking.findFirst({ where: { id, ...(organizationId ? { organizationId } : {}) } });
     if (!booking) throw new Error("Booking not found");
     if (!TRANSITIONS[booking.status as BookingStatus].includes("CANCELLED")) {
       throw new BookingPolicyError("INVALID_STATE_TRANSITION", "Permanent deletion is disabled for audited bookings");
     }
-    await this.cancelBooking(id, adminId, "adminRole", "Cancelled by administrator", correlationId);
+    await this.cancelBooking(id, adminId, "adminRole", "Cancelled by administrator", correlationId, organizationId);
     return { success: true };
   }
 
-  async generateQr(id: string, userId: string, role: string, now = new Date(), correlationId?: string) {
+  async generateQr(id: string, userId: string, role: string, now = new Date(), correlationId?: string, organizationId?: string) {
     const qrToken = generateOpaqueToken("qr_");
     const qrTokenHash = hashOpaqueToken(qrToken);
     return this.prisma.$transaction(async (tx) => {
-      const booking = await tx.booking.findUnique({
-        where: { id },
+      const booking = await tx.booking.findFirst({
+        where: { id, ...(organizationId ? { organizationId } : {}) },
         include: { room: { select: { name: true } } },
       });
       if (!booking) throw new Error("Booking not found");
@@ -352,7 +360,7 @@ export class BookingService {
 
   async checkInByDevice(
     qrToken: string,
-    device: { id: string; roomId: string | null; isActive: boolean; revokedAt: Date | null; credentialVersion: number },
+    device: { id: string; roomId: string | null; isActive: boolean; revokedAt: Date | null; credentialVersion: number; organizationId?: string },
     correlationId?: string,
     now = new Date(),
   ) {
@@ -360,13 +368,16 @@ export class BookingService {
     return withSerializableRetry(this.prisma, async (tx) => {
       const currentDevice = await tx.device.findUnique({
         where: { id: device.id },
-        select: { id: true, roomId: true, isActive: true, revokedAt: true, credentialVersion: true },
+        select: { id: true, roomId: true, isActive: true, revokedAt: true, credentialVersion: true, organizationId: true },
       });
       if (!currentDevice || currentDevice.credentialVersion !== device.credentialVersion) {
         throw new CheckInPolicyError("DEVICE_CREDENTIAL_STALE", "Device credential is no longer current");
       }
       const booking = await tx.booking.findUnique({ where: { qrTokenHash } });
       if (!booking) throw new CheckInPolicyError("INVALID_QR", "Invalid or already-used QR token");
+      if (booking.organizationId !== currentDevice.organizationId) {
+        throw new CheckInPolicyError("INVALID_QR", "Invalid or already-used QR token");
+      }
 
       this.checkInPolicy.assertCanCheckIn(booking, currentDevice, now);
 
@@ -410,6 +421,7 @@ export class BookingService {
       isActive: boolean;
       revokedAt: Date | null;
       credentialVersion: number;
+      organizationId: string;
     };
     durationMinutes: number;
     attendees: number;
@@ -432,6 +444,7 @@ export class BookingService {
           isActive: true,
           revokedAt: true,
           credentialVersion: true,
+          organizationId: true,
         },
       });
       if (!currentDevice || currentDevice.credentialVersion !== data.device.credentialVersion) {
@@ -441,9 +454,13 @@ export class BookingService {
       if (!currentDevice.roomId) {
         throw new CheckInPolicyError("DEVICE_NOT_ASSIGNED", "Device is not assigned to a room");
       }
+      if (currentDevice.organizationId !== data.device.organizationId) {
+        throw new CheckInPolicyError("DEVICE_CREDENTIAL_STALE", "Device credential is no longer current");
+      }
       await this.policy.validateCreate(tx, {
         userId: currentDevice.walkInPrincipalId,
         roomId: currentDevice.roomId,
+        organizationId: currentDevice.organizationId,
         startTime,
         endTime,
         attendees: data.attendees,
@@ -462,6 +479,7 @@ export class BookingService {
       };
       const booking = await tx.booking.create({
         data: {
+          organizationId: currentDevice.organizationId,
           userId: currentDevice.walkInPrincipalId,
           roomId: currentDevice.roomId,
           startTime,
@@ -508,8 +526,8 @@ export class BookingService {
     });
   }
 
-  async checkOut(id: string, actor: BookingActor = { type: "SYSTEM" }) {
-    return this.transitionBooking(id, "COMPLETED", actor, { checkedOutAt: new Date() });
+  async checkOut(id: string, actor: BookingActor = { type: "SYSTEM" }, organizationId?: string) {
+    return this.transitionBooking(id, "COMPLETED", actor, { checkedOutAt: new Date() }, undefined, organizationId);
   }
 
   async expireDueBookings(now = new Date(), actor: BookingActor = { type: "SYSTEM" }) {
@@ -548,13 +566,13 @@ export class BookingService {
     return count;
   }
 
-  async getStats() {
+  async getStats(organizationId: string) {
     const today = bangkokDayBounds(getBangkokDateTime(new Date()).date);
     const [totalRooms, pendingBookings, totalUsers, confirmedToday] = await Promise.all([
-      this.prisma.room.count({ where: { isActive: true } }),
-      this.prisma.booking.count({ where: { status: "PENDING" } }),
-      this.prisma.user.count(),
-      this.prisma.booking.count({ where: { status: "CONFIRMED", startTime: { gte: today.start, lt: today.end } } }),
+      this.prisma.room.count({ where: { isActive: true, organizationId } }),
+      this.prisma.booking.count({ where: { status: "PENDING", organizationId } }),
+      this.prisma.member.count({ where: { organizationId } }),
+      this.prisma.booking.count({ where: { status: "CONFIRMED", organizationId, startTime: { gte: today.start, lt: today.end } } }),
     ]);
     return { totalRooms, pendingBookings, totalUsers, confirmedToday };
   }
@@ -568,6 +586,7 @@ export class BookingService {
     purpose?: string;
     userRole?: string;
     correlationId?: string;
+    organizationId: string;
   }) {
     return withSerializableRetry(this.prisma, async (tx) => {
       const context = await this.policy.validateCreate(tx, { ...data, allowRoomConflict: true });
@@ -575,12 +594,13 @@ export class BookingService {
       if (!context.roomConflict) throw new Error("Waitlist is only available for an occupied room");
 
       const existing = await tx.waitlistEntry.findFirst({
-        where: { userId: data.userId, roomId: data.roomId, startTime: data.startTime, endTime: data.endTime, status: "WAITING" },
+        where: { userId: data.userId, organizationId: data.organizationId, roomId: data.roomId, startTime: data.startTime, endTime: data.endTime, status: "WAITING" },
       });
       if (existing) throw new Error("Already on waitlist for this slot");
 
       const entry = await tx.waitlistEntry.create({
         data: {
+          organizationId: data.organizationId,
           userId: data.userId,
           roomId: data.roomId,
           startTime: data.startTime,
@@ -607,9 +627,9 @@ export class BookingService {
     });
   }
 
-  async leaveWaitlist(id: string, userId: string, correlationId?: string) {
+  async leaveWaitlist(id: string, userId: string, correlationId?: string, organizationId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const entry = await tx.waitlistEntry.findUnique({ where: { id } });
+      const entry = await tx.waitlistEntry.findFirst({ where: { id, ...(organizationId ? { organizationId } : {}) } });
       if (!entry) throw new Error("Waitlist entry not found");
       if (entry.userId !== userId) throw new Error("Unauthorized");
       if (entry.status !== "WAITING") throw new Error("Cannot cancel a non-waiting entry");
@@ -631,9 +651,9 @@ export class BookingService {
     });
   }
 
-  async getUserWaitlist(userId: string) {
+  async getUserWaitlist(userId: string, organizationId: string) {
     return this.prisma.waitlistEntry.findMany({
-      where: { userId, status: "WAITING" },
+      where: { userId, organizationId, status: "WAITING" },
       include: { room: { select: { name: true, floor: true } } },
       orderBy: { createdAt: "asc" },
     });
@@ -693,6 +713,7 @@ export class BookingService {
           await this.policy.validateCreate(tx, {
             userId: entry.userId,
             roomId,
+            organizationId: entry.organizationId,
             startTime,
             endTime,
             attendees: entry.attendees,
@@ -707,6 +728,7 @@ export class BookingService {
 
           const booking = await tx.booking.create({
             data: {
+              organizationId: entry.organizationId,
               userId: entry.userId,
               roomId,
               startTime,
@@ -782,9 +804,10 @@ export class BookingService {
     actor: BookingActor,
     data: Record<string, unknown> = {},
     metadata?: Record<string, string | number | boolean | null>,
+    organizationId?: string,
   ) {
     return withSerializableRetry(this.prisma, async (tx) => {
-      const booking = await tx.booking.findUnique({ where: { id } });
+      const booking = await tx.booking.findFirst({ where: { id, ...(organizationId ? { organizationId } : {}) } });
       if (!booking) throw new Error("Booking not found");
       const previousStatus = booking.status as BookingStatus;
       if (!TRANSITIONS[previousStatus].includes(newStatus)) {
@@ -835,8 +858,14 @@ export class BookingService {
     },
   ) {
     const metadata = { ...(event.actor.metadata ?? {}), ...(event.metadata ?? {}) };
+    const booking = await tx.booking.findUnique({
+      where: { id: event.bookingId },
+      select: { organizationId: true },
+    });
+    if (!booking?.organizationId) throw new Error("Booking organization not found");
     const bookingEvent = await tx.bookingEvent.create({
       data: {
+        organizationId: booking.organizationId,
         bookingId: event.bookingId,
         roomId: event.roomId,
         actorType: event.actor.type,

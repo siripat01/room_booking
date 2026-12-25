@@ -9,6 +9,8 @@ export const jobHealthRoutes = new Elysia({ prefix: "/operations/jobs" }).use(be
   "/health",
   async ({ user, status }) => {
     if (user.role !== "adminRole") return status(403);
+    // Background jobs process every tenant. Platform operators inspect the
+    // global queue; organization admins do not receive cross-tenant job data.
     return health.getSnapshot();
   },
   { auth: true },

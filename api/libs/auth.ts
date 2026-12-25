@@ -1,11 +1,14 @@
 import { APIError, betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import prisma from "./db";
-import { admin, openAPI } from "better-auth/plugins";
+import { admin, openAPI, organization } from "better-auth/plugins";
 import { hashPassword, verifyPassword } from "../utils/password";
-
-
 import { ac, teacherRole, userRole, adminRole } from "./permission";
+import {
+  DEFAULT_ORGANIZATION_ID,
+  ensureMembership,
+  userCanCreateOrganization,
+} from "../src/tenant/tenant";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -42,7 +45,20 @@ export const auth = betterAuth({
       },
       adminRoles: ["adminRole"],
       defaultRole: "userRole",
-    })
+    }),
+    organization({
+      allowUserToCreateOrganization: async (user) => {
+        const record = user as { id: string; role?: string | null };
+        return userCanCreateOrganization(prisma, record.id, record.role);
+      },
+      disableOrganizationDeletion: true,
+      creatorRole: "owner",
+      invitationExpiresIn: 60 * 60 * 24 * 7,
+      sendInvitationEmail: async () => {
+        // Invitation links are accepted in-app. Provider delivery stays behind
+        // NOTIFICATIONS_DISABLED and is not required for membership.
+      },
+    }),
   ],
 
   session: {
@@ -86,6 +102,28 @@ export const auth = betterAuth({
           }
 
           return { data: user };
+        },
+        after: async (user) => {
+          if ((user as { isSystem?: boolean }).isSystem) return;
+          const role = (user as { role?: string | null }).role === "adminRole" ? "admin" : "member";
+          await ensureMembership(prisma, user.id, DEFAULT_ORGANIZATION_ID, role);
+        },
+      },
+    },
+    session: {
+      create: {
+        before: async (session) => {
+          const membership = await prisma.member.findFirst({
+            where: { userId: session.userId },
+            orderBy: { createdAt: "asc" },
+            select: { organizationId: true },
+          });
+          return {
+            data: {
+              ...session,
+              activeOrganizationId: membership?.organizationId ?? DEFAULT_ORGANIZATION_ID,
+            },
+          };
         },
       },
     },

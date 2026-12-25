@@ -58,6 +58,7 @@ export type AuditActor = {
 
 export type AuditRecord = {
   actor: AuditActor;
+  organizationId?: string | null;
   targetType: "BOOKING" | "BOOKING_SERIES" | "DEVICE" | "ROOM" | "JOB" | "WAITLIST";
   targetId: string;
   eventType: string;
@@ -73,8 +74,31 @@ export type AuditRecord = {
 
 export class AuditService {
   async record(tx: Prisma.TransactionClient, event: AuditRecord) {
+    let organizationId = event.organizationId ?? undefined;
+    if (!organizationId && event.roomId) {
+      const room = await tx.room.findUnique({
+        where: { id: event.roomId },
+        select: { organizationId: true },
+      });
+      organizationId = room?.organizationId;
+    }
+    if (!organizationId && event.deviceId) {
+      const device = await tx.device.findUnique({
+        where: { id: event.deviceId },
+        select: { organizationId: true },
+      });
+      organizationId = device?.organizationId;
+    }
+    if (!organizationId && event.bookingId) {
+      const booking = await tx.booking.findUnique({
+        where: { id: event.bookingId },
+        select: { organizationId: true },
+      });
+      organizationId = booking?.organizationId;
+    }
     return tx.auditLog.create({
       data: {
+        organizationId,
         sourceEventId: event.sourceEventId,
         actorType: event.actor.type,
         actorId: event.actor.id,
