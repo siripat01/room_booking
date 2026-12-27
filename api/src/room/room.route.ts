@@ -11,8 +11,8 @@ const roomRoutes = new Elysia()
     .use(betterAuth)
 
     // ── Public (any authenticated user) ──────────────────────────────────────
-    .get("/rooms", ({ query }) =>
-        roomService.getRooms({
+    .get("/rooms", ({ query, organizationId }) =>
+        roomService.getRooms(organizationId, {
             date: query.date,
             startTime: query.startTime,
             endTime: query.endTime,
@@ -30,19 +30,19 @@ const roomRoutes = new Elysia()
             floor: t.Optional(t.String()),
         }),
     })
-    .get("/rooms/:id", ({ params: { id } }) => roomService.getRoomById(id), { auth: true })
-    .get("/rooms/:id/availability", ({ params: { id }, query }) => {
+    .get("/rooms/:id", ({ params: { id }, organizationId }) => roomService.getRoomById(id, organizationId), { auth: true })
+    .get("/rooms/:id/availability", ({ params: { id }, query, organizationId }) => {
         const date = query.date ?? getBangkokDateTime(new Date()).date;
-        return roomService.getRoomAvailability(id, date);
+        return roomService.getRoomAvailability(id, date, organizationId);
     }, {
         auth: true,
         query: t.Object({ date: t.Optional(t.String()) }),
     })
-    .get("/rooms/:id/schedule", ({ params: { id } }) => roomService.getRoomSchedule(id), { auth: true })
-    .get("/rooms/:id/time-slots", ({ params: { id } }) => roomService.getTimeSlots(id), { auth: true })
-    .get("/rooms/:id/closures", ({ params: { id } }) => roomService.getClosures(id), { auth: true })
-    .get("/rooms/:id/calendar", ({ params: { id }, query }) =>
-        roomService.getRoomCalendar(id, query.date ?? getBangkokDateTime(new Date()).date), {
+    .get("/rooms/:id/schedule", ({ params: { id }, organizationId }) => roomService.getRoomSchedule(id, organizationId), { auth: true })
+    .get("/rooms/:id/time-slots", ({ params: { id }, organizationId }) => roomService.getTimeSlots(id, organizationId), { auth: true })
+    .get("/rooms/:id/closures", ({ params: { id }, organizationId }) => roomService.getClosures(id, organizationId), { auth: true })
+    .get("/rooms/:id/calendar", ({ params: { id }, query, organizationId }) =>
+        roomService.getRoomCalendar(id, query.date ?? getBangkokDateTime(new Date()).date, organizationId), {
         auth: true,
         query: t.Object({ date: t.Optional(t.String()) }),
     })
@@ -50,12 +50,12 @@ const roomRoutes = new Elysia()
     // ── Admin-only ────────────────────────────────────────────────────────────
     .guard({ auth: true }, (app) =>
         app
-            .onBeforeHandle(({ user, status }) => {
-                if (user.role !== "adminRole") return status(403);
+            .onBeforeHandle(({ user, isOrgAdmin, status }) => {
+                if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
             })
-            .post("/rooms", ({ body, user, request }) =>
+            .post("/rooms", ({ body, user, request, organizationId }) =>
                 roomService.createRoom(
-                    { ...body, amenities: body.amenities ?? [], allowedRoles: body.allowedRoles ?? [], autoApprove: body.autoApprove ?? false },
+                    { ...body, organizationId, amenities: body.amenities ?? [], allowedRoles: body.allowedRoles ?? [], autoApprove: body.autoApprove ?? false },
                     { type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request) },
                 ), {
                 body: t.Object({
@@ -68,10 +68,11 @@ const roomRoutes = new Elysia()
                     autoApprove: t.Optional(t.Boolean()),
                 }),
             })
-            .put("/rooms/:id", ({ params: { id }, body, user, request }) => roomService.updateRoom(
+            .put("/rooms/:id", ({ params: { id }, body, user, request, organizationId }) => roomService.updateRoom(
                 id,
                 body,
                 { type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request) },
+                organizationId,
             ), {
                 body: t.Object({
                     name: t.Optional(t.String()),
@@ -84,15 +85,17 @@ const roomRoutes = new Elysia()
                     autoApprove: t.Optional(t.Boolean()),
                 }),
             })
-            .delete("/rooms/:id", ({ params: { id }, user, request }) => roomService.deleteRoom(
+            .delete("/rooms/:id", ({ params: { id }, user, request, organizationId }) => roomService.deleteRoom(
                 id,
                 { type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request) },
+                organizationId,
             ))
-            .put("/rooms/:id/time-slots", ({ params: { id }, body, user, request }) =>
+            .put("/rooms/:id/time-slots", ({ params: { id }, body, user, request, organizationId }) =>
                 roomService.replaceTimeSlots(
                     id,
                     body.slots,
                     { type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request) },
+                    organizationId,
                 ), {
                 body: t.Object({
                     slots: t.Array(t.Object({
@@ -103,10 +106,11 @@ const roomRoutes = new Elysia()
                     })),
                 }),
             })
-            .post("/rooms/:id/closures", ({ params: { id }, body, user, request }) => roomService.createClosure(
+            .post("/rooms/:id/closures", ({ params: { id }, body, user, request, organizationId }) => roomService.createClosure(
                 id,
                 body,
                 { type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request) },
+                organizationId,
             ), {
                 body: t.Object({
                     date: t.String(),
@@ -116,9 +120,10 @@ const roomRoutes = new Elysia()
                     endTime: t.Optional(t.String()),
                 }),
             })
-            .delete("/rooms/:id/closures/:cId", ({ params: { cId }, user, request }) => roomService.deleteClosure(
+            .delete("/rooms/:id/closures/:cId", ({ params: { cId }, user, request, organizationId }) => roomService.deleteClosure(
                 cId,
                 { type: "ADMIN", id: user.id, correlationId: requestCorrelationId(request) },
+                organizationId,
             ))
     )
 

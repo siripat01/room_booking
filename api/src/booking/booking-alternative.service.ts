@@ -18,8 +18,8 @@ export class BookingAlternativeService {
     input: BookingPolicyInput,
     limit = 5,
   ): Promise<BookingAlternative[]> {
-    const requestedRoom = await client.room.findUnique({
-      where: { id: input.roomId },
+    const requestedRoom = await client.room.findFirst({
+      where: { id: input.roomId, organizationId: input.organizationId },
       select: { id: true, name: true, amenities: true },
     });
     if (!requestedRoom || limit < 1) return [];
@@ -27,6 +27,7 @@ export class BookingAlternativeService {
     const otherRooms = await client.room.findMany({
       where: {
         id: { not: input.roomId },
+        organizationId: input.organizationId,
         isActive: true,
         capacity: { gte: input.attendees },
         amenities: { hasEvery: requestedRoom.amenities },

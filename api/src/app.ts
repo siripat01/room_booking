@@ -14,6 +14,7 @@ import { lineRoutes } from "./notification/line.route";
 import { realtimeRoutes } from "./realtime/realtime.route";
 import reportRoutes from "./report/report.route";
 import roomRoutes from "./room/room.route";
+import { organizationRoutes } from "./tenant/organization.route";
 import { subscriptionRoutes } from "./subscription/subscription.route";
 import userRoutes from "./user/user.route";
 
@@ -49,6 +50,7 @@ export async function createApp() {
       }),
     )
     .use(betterAuth)
+    .use(organizationRoutes)
     .use(roomRoutes)
     .use(bookingRoutes)
     .use(bookingSeriesRoutes)

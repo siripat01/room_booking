@@ -44,6 +44,7 @@ export type AuthenticatedDevice = {
   isActive: boolean;
   revokedAt: Date | null;
   credentialVersion: number;
+  organizationId: string;
 };
 
 function generateDeviceCredential() {
@@ -104,6 +105,14 @@ export class DeviceService {
     const id = randomUUID();
     const walkInPrincipalId = `system:walk-in:${id}`;
     const credential = generateDeviceCredential();
+    if (!data.organizationId) throw new Error("Organization is required");
+    if (data.roomId) {
+      const room = await this.prisma.room.findFirst({
+        where: { id: data.roomId, organizationId: data.organizationId },
+        select: { id: true },
+      });
+      if (!room) throw new Error("Room not found");
+    }
 
     const device = await this.prisma.$transaction(async (tx) => {
       await tx.user.create({
@@ -116,9 +125,18 @@ export class DeviceService {
           isSystem: true,
         },
       });
+      await tx.member.create({
+        data: {
+          id: randomUUID(),
+          organizationId: data.organizationId!,
+          userId: walkInPrincipalId,
+          role: "member",
+        },
+      });
       const created = await tx.device.create({
         data: {
           id,
+          organizationId: data.organizationId!,
           name: data.name,
           roomId: data.roomId ?? null,
           isActive: data.isActive ?? true,
@@ -145,8 +163,9 @@ export class DeviceService {
     return { device: { ...device, onlineStatus: onlineStatus(device.lastSeenAt) }, deviceKey: credential.deviceKey };
   }
 
-  async getAllDevices(now = new Date()) {
+  async getAllDevices(organizationId: string, now = new Date()) {
     const devices = await this.prisma.device.findMany({
+      where: { organizationId },
       select: SAFE_DEVICE_SELECT,
       orderBy: { createdAt: "desc" },
       take: 200,
@@ -154,15 +173,22 @@ export class DeviceService {
     return devices.map((device) => ({ ...device, onlineStatus: onlineStatus(device.lastSeenAt, now) }));
   }
 
-  async getDeviceById(id: string, now = new Date()) {
-    const device = await this.prisma.device.findUnique({ where: { id }, select: SAFE_DEVICE_SELECT });
+  async getDeviceById(id: string, now = new Date(), organizationId?: string) {
+    const device = await this.prisma.device.findFirst({ where: { id, ...(organizationId ? { organizationId } : {}) }, select: SAFE_DEVICE_SELECT });
     return device ? { ...device, onlineStatus: onlineStatus(device.lastSeenAt, now) } : null;
   }
 
-  async updateDevice(id: string, data: UpdateDeviceInput, actor: AuditActor = { type: "SYSTEM" }) {
+  async updateDevice(id: string, data: UpdateDeviceInput, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
     const device = await this.prisma.$transaction(async (tx) => {
-      const previous = await tx.device.findUniqueOrThrow({ where: { id }, select: SAFE_DEVICE_SELECT });
-      const updated = await tx.device.update({ where: { id }, data, select: SAFE_DEVICE_SELECT });
+      const previous = await tx.device.findFirstOrThrow({ where: { id, ...(organizationId ? { organizationId } : {}) }, select: { ...SAFE_DEVICE_SELECT, organizationId: true } });
+      if (data.roomId) {
+        const room = await tx.room.findFirst({
+          where: { id: data.roomId, organizationId: previous.organizationId },
+          select: { id: true },
+        });
+        if (!room) throw new Error("Room not found");
+      }
+      const updated = await tx.device.update({ where: { id: previous.id }, data, select: SAFE_DEVICE_SELECT });
       await this.audit.record(tx, {
         actor,
         targetType: "DEVICE",
@@ -182,10 +208,10 @@ export class DeviceService {
     return { ...device, onlineStatus: onlineStatus(device.lastSeenAt) };
   }
 
-  async deleteDevice(id: string, actor: AuditActor = { type: "SYSTEM" }) {
+  async deleteDevice(id: string, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
     return this.prisma.$transaction(async (tx) => {
-      const device = await tx.device.findUnique({
-        where: { id },
+      const device = await tx.device.findFirst({
+        where: { id, ...(organizationId ? { organizationId } : {}) },
         select: { walkInPrincipalId: true, name: true, roomId: true, isActive: true, revokedAt: true },
       });
       if (!device) throw new Error("Device not found");
@@ -213,15 +239,16 @@ export class DeviceService {
     });
   }
 
-  async rotateDeviceKey(id: string, actor: AuditActor = { type: "SYSTEM" }) {
+  async rotateDeviceKey(id: string, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
     const credential = generateDeviceCredential();
     const device = await this.prisma.$transaction(async (tx) => {
-      const previous = await tx.device.findUnique({
-        where: { id },
+      const previous = await tx.device.findFirst({
+        where: { id, ...(organizationId ? { organizationId } : {}) },
         select: { credentialVersion: true, roomId: true },
       });
+      if (!previous) throw new Error("Device not found or revoked; reactivate it instead");
       const updated = await tx.device.updateMany({
-        where: { id, revokedAt: null },
+        where: { id, revokedAt: null, ...(organizationId ? { organizationId } : {}) },
         data: {
           deviceKeyHash: credential.deviceKeyHash,
           deviceKeyPrefix: credential.deviceKeyPrefix,
@@ -248,16 +275,16 @@ export class DeviceService {
     return { device, deviceKey: credential.deviceKey };
   }
 
-  async revokeDevice(id: string, actor: AuditActor = { type: "SYSTEM" }) {
+  async revokeDevice(id: string, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
     return this.prisma.$transaction(async (tx) => {
       const now = new Date();
-      const previous = await tx.device.findUniqueOrThrow({ where: { id }, select: SAFE_DEVICE_SELECT });
+      const previous = await tx.device.findFirstOrThrow({ where: { id, ...(organizationId ? { organizationId } : {}) }, select: SAFE_DEVICE_SELECT });
       await tx.devicePairingCode.updateMany({
         where: { deviceId: id, consumedAt: null },
         data: { consumedAt: now },
       });
       const revoked = await tx.device.update({
-        where: { id },
+        where: { id: previous.id },
         data: { isActive: false, revokedAt: now },
         select: SAFE_DEVICE_SELECT,
       });
@@ -275,12 +302,12 @@ export class DeviceService {
     });
   }
 
-  async reactivateDevice(id: string, actor: AuditActor = { type: "SYSTEM" }) {
+  async reactivateDevice(id: string, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
     const credential = generateDeviceCredential();
     const device = await this.prisma.$transaction(async (tx) => {
-      const previous = await tx.device.findUniqueOrThrow({ where: { id }, select: SAFE_DEVICE_SELECT });
+      const previous = await tx.device.findFirstOrThrow({ where: { id, ...(organizationId ? { organizationId } : {}) }, select: SAFE_DEVICE_SELECT });
       const reactivated = await tx.device.update({
-        where: { id },
+        where: { id: previous.id },
         data: {
           isActive: true,
           revokedAt: null,
@@ -322,6 +349,7 @@ export class DeviceService {
         revokedAt: true,
         credentialVersion: true,
         deviceKeyHash: true,
+        organizationId: true,
       },
     });
     if (!device || !device.isActive || device.revokedAt) return null;
@@ -350,7 +378,7 @@ export class DeviceService {
   }
 
   async getDeviceStatus(id: string, now = new Date()) {
-    const device = await this.prisma.device.findUnique({ where: { id }, select: SAFE_DEVICE_SELECT });
+    const device = await this.prisma.device.findUnique({ where: { id }, select: { ...SAFE_DEVICE_SELECT, organizationId: true } });
     if (!device) throw new Error("Device not found");
     const safeDevice = { ...device, onlineStatus: onlineStatus(device.lastSeenAt, now) };
     if (!device.roomId) {
@@ -367,19 +395,21 @@ export class DeviceService {
       this.prisma.booking.findFirst({
         where: {
           roomId: device.roomId,
+          organizationId: device.organizationId,
           status: "CHECKED_IN",
           endTime: { gt: now },
         },
         include: { user: { select: { name: true } } },
       }),
       this.prisma.booking.findFirst({
-        where: { roomId: device.roomId, status: "CONFIRMED", startTime: { gt: now } },
+        where: { roomId: device.roomId, organizationId: device.organizationId, status: "CONFIRMED", startTime: { gt: now } },
         include: { user: { select: { name: true } } },
         orderBy: { startTime: "asc" },
       }),
       this.prisma.booking.findFirst({
         where: {
           roomId: device.roomId,
+          organizationId: device.organizationId,
           status: "CONFIRMED",
           startTime: {
             gte: new Date(now.getTime() - CHECK_IN_LATE_MINUTES * 60_000),
@@ -405,7 +435,7 @@ export class DeviceService {
   async getDeviceSchedule(id: string) {
     const device = await this.prisma.device.findUnique({
       where: { id },
-      select: { id: true, name: true, roomId: true },
+      select: { id: true, name: true, roomId: true, organizationId: true },
     });
     if (!device) throw new Error("Device not found");
     if (!device.roomId) return { device, bookings: [] };
@@ -414,6 +444,7 @@ export class DeviceService {
     const bookings = await this.prisma.booking.findMany({
       where: {
         roomId: device.roomId,
+        organizationId: device.organizationId,
         status: { in: ["PENDING", "CONFIRMED", "CHECKED_IN"] },
         startTime: { gte: start },
         endTime: { lt: end },
@@ -428,9 +459,10 @@ export class DeviceService {
   async generatePairingCode(
     deviceId: string,
     actor: AuditActor = { type: "SYSTEM" },
+    organizationId?: string,
   ): Promise<{ code: string; expiresAt: Date }> {
-    const device = await this.prisma.device.findUnique({
-      where: { id: deviceId },
+    const device = await this.prisma.device.findFirst({
+      where: { id: deviceId, ...(organizationId ? { organizationId } : {}) },
       select: { id: true, isActive: true, revokedAt: true },
     });
     if (!device) throw new Error("Device not found");

@@ -5,6 +5,7 @@ import { BookingService } from "../../src/booking/booking.service";
 import { DeviceService } from "../../src/device/device.service";
 import { getBangkokDateTime } from "../../src/lib/bangkok-time";
 import { DatabaseRateLimiter } from "../../src/lib/database-rate-limiter";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -41,21 +42,23 @@ beforeAll(async () => {
       plan: "PRO",
     },
   });
+  await ensureTestMembers(prisma, [{ id: userId }]);
   for (const [index, roomId] of roomIds.entries()) {
     await prisma.room.create({
       data: {
         id: roomId,
+        organizationId: DEFAULT_ORGANIZATION_ID,
         name: `Device Security Room ${index + 1}`,
         floor: "TEST",
         capacity: 10,
         isActive: true,
-        timeSlots: { create: { dayOfWeek, openTime: "00:00", closeTime: "24:00", isActive: true } },
+        timeSlots: { create: { organizationId: DEFAULT_ORGANIZATION_ID, dayOfWeek, openTime: "00:00", closeTime: "24:00", isActive: true } },
       },
     });
   }
 
-  const first = await deviceService.createDevice({ name: "Security Kiosk A", roomId: roomIds[0] });
-  const second = await deviceService.createDevice({ name: "Security Kiosk B", roomId: roomIds[1] });
+  const first = await deviceService.createDevice({ name: "Security Kiosk A", roomId: roomIds[0], organizationId: DEFAULT_ORGANIZATION_ID });
+  const second = await deviceService.createDevice({ name: "Security Kiosk B", roomId: roomIds[1], organizationId: DEFAULT_ORGANIZATION_ID });
   deviceIds.push(first.device.id, second.device.id);
   firstDeviceKey = first.deviceKey;
   secondDeviceKey = second.deviceKey;
@@ -63,6 +66,7 @@ beforeAll(async () => {
   const booking = await bookingService.createBooking({
     userId,
     roomId: roomIds[0],
+    organizationId: DEFAULT_ORGANIZATION_ID,
     startTime,
     endTime: new Date(startTime.getTime() + 30 * 60_000),
     attendees: 2,

@@ -99,6 +99,7 @@ export class BookingSeriesService {
               await this.policy.validateCreate(tx, policyInput);
               await tx.booking.create({
                 data: {
+                  organizationId: actor.organizationId,
                   userId: actor.userId,
                   roomId: input.roomId,
                   startTime: occurrence.startTime,
@@ -143,6 +144,7 @@ export class BookingSeriesService {
         await this.assertProEntitlement(tx, actor.userId);
         const series = await tx.bookingSeries.create({
           data: {
+            organizationId: actor.organizationId,
             userId: actor.userId,
             roomId: input.roomId,
             startDate: bangkokDateAsUtcDate(input.startDate),
@@ -168,6 +170,7 @@ export class BookingSeriesService {
             const status: BookingStatus = autoConfirm ? "CONFIRMED" : "PENDING";
             const booking = await tx.booking.create({
               data: {
+                organizationId: actor.organizationId,
                 userId: actor.userId,
                 roomId: input.roomId,
                 seriesId: series.id,
@@ -250,7 +253,9 @@ export class BookingSeriesService {
 
   async list(actor: BookingSeriesActor) {
     return this.prisma.bookingSeries.findMany({
-      where: actor.role === "adminRole" ? {} : { userId: actor.userId },
+      where: actor.role === "adminRole"
+        ? { organizationId: actor.organizationId }
+        : { userId: actor.userId, organizationId: actor.organizationId },
       include: {
         room: { select: { id: true, name: true, floor: true } },
         _count: { select: { bookings: true } },
@@ -261,8 +266,8 @@ export class BookingSeriesService {
   }
 
   async getById(seriesId: string, actor: BookingSeriesActor) {
-    const series = await this.prisma.bookingSeries.findUnique({
-      where: { id: seriesId },
+    const series = await this.prisma.bookingSeries.findFirst({
+      where: { id: seriesId, organizationId: actor.organizationId },
       include: {
         room: { select: { id: true, name: true, floor: true } },
         bookings: {
@@ -558,6 +563,7 @@ export class BookingSeriesService {
           } else {
             const created = await tx.booking.create({
               data: {
+                organizationId: actor.organizationId,
                 userId: actor.userId,
                 roomId: template.roomId,
                 seriesId,
@@ -663,6 +669,7 @@ export class BookingSeriesService {
 
       const newSeries = await tx.bookingSeries.create({
         data: {
+          organizationId: actor.organizationId,
           userId: series.userId,
           roomId: template.roomId,
           startDate: bangkokDateAsUtcDate(template.startDate),
@@ -685,6 +692,7 @@ export class BookingSeriesService {
           const status: BookingStatus = autoConfirm ? "CONFIRMED" : "PENDING";
           const booking = await tx.booking.create({
             data: {
+              organizationId: actor.organizationId,
               userId: series.userId,
               roomId: template.roomId,
               seriesId: newSeries.id,
@@ -786,6 +794,7 @@ export class BookingSeriesService {
     return {
       userId: actor.userId,
       roomId: template.roomId,
+      organizationId: actor.organizationId,
       startTime: occurrence.startTime,
       endTime: occurrence.endTime,
       attendees: template.attendees,
@@ -829,7 +838,7 @@ export class BookingSeriesService {
     seriesId: string,
     actor: BookingSeriesActor,
   ) {
-    const series = await tx.bookingSeries.findUnique({ where: { id: seriesId } });
+    const series = await tx.bookingSeries.findFirst({ where: { id: seriesId, organizationId: actor.organizationId } });
     if (!series) throw new BookingSeriesError("SERIES_NOT_FOUND", "Booking series not found");
     this.assertOwner(series, actor);
     return series;
@@ -858,6 +867,7 @@ export class BookingSeriesService {
   ) {
     const event = await tx.bookingEvent.create({
       data: {
+        organizationId: actor.organizationId,
         bookingId: booking.id,
         roomId: booking.roomId,
         actorType: actorType(actor.role),

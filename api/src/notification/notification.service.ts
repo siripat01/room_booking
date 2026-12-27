@@ -78,6 +78,7 @@ export class NotificationService {
       where: { id: bookingId },
       select: {
         id: true,
+        organizationId: true,
         startTime: true,
         endTime: true,
         purpose: true,
@@ -109,6 +110,7 @@ export class NotificationService {
     return this.enqueue({
       userId: booking.user.id,
       bookingId: booking.id,
+      organizationId: booking.organizationId,
       type,
       payload,
       email: booking.user.email,
@@ -134,6 +136,7 @@ export class NotificationService {
     return this.enqueue({
       userId,
       bookingId: null,
+      organizationId: null,
       type: "TEST",
       payload: { userName: user.name },
       email: user.email,
@@ -202,6 +205,7 @@ export class NotificationService {
   private async enqueue(input: {
     userId: string;
     bookingId: string | null;
+    organizationId: string | null;
     type: NotificationTypeName;
     payload: NotificationPayload;
     email: string;
@@ -217,6 +221,7 @@ export class NotificationService {
     const common = {
       userId: input.userId,
       bookingId: input.bookingId,
+      organizationId: input.organizationId,
       type: input.type,
       payload: input.payload as Prisma.InputJsonValue,
       maxAttempts: configuredMaxAttempts(),

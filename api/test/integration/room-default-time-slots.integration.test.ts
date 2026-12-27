@@ -4,6 +4,7 @@ import { PrismaClient } from "../../generated/prisma/client";
 import { BookingPolicyService } from "../../src/booking/booking-policy.service";
 import { getBangkokDateTime } from "../../src/lib/bangkok-time";
 import { RoomService } from "../../src/room/room.service";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers, ensureTestOrganization } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -27,8 +28,10 @@ afterAll(async () => {
 
 integrationTest("new rooms receive default weekday opening hours", async () => {
   if (!prisma) throw new Error("TEST_DATABASE_URL is required");
+  await ensureTestOrganization(prisma);
 
   const room = await new RoomService(prisma).createRoom({
+    organizationId: DEFAULT_ORGANIZATION_ID,
     name: `Default Schedule Room ${suffix}`,
     floor: "TEST",
     capacity: 10,
@@ -61,6 +64,7 @@ integrationTest("new rooms receive default weekday opening hours", async () => {
       role: "adminRole",
     },
   });
+  await ensureTestMembers(prisma, [{ id: userId, role: "adminRole" }]);
 
   const candidate = new Date(Date.now() + 24 * 60 * 60_000);
   while (["SATURDAY", "SUNDAY"].includes(getBangkokDateTime(candidate).dayOfWeek)) {
@@ -73,6 +77,7 @@ integrationTest("new rooms receive default weekday opening hours", async () => {
     new BookingPolicyService().validateCreate(prisma, {
       userId,
       roomId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       startTime,
       endTime: new Date(startTime.getTime() + 60 * 60_000),
       attendees: 2,

@@ -20,10 +20,11 @@ This creates a known positioning mismatch:
 - Primary direction: internal organization resource management.
 - Existing billing model: individual SaaS subscriptions.
 
-RoomFlow is not currently multi-tenant. A future SaaS repositioning should add
-organizations, tenant isolation, membership, and organization-level billing as a
-separate project. It should not extend the current individual billing model into
-the booking domain.
+RoomFlow is multi-tenant. Organizations own rooms, bookings, devices, waitlists,
+closures, time slots, audit history, notifications, and reports. Existing
+single-organization data is backfilled into the default `RoomFlow` organization
+(`org_default`). Individual Free/Pro Stripe billing remains user-scoped and is
+not organization billing.
 
 ## Implemented features
 
@@ -81,6 +82,7 @@ apps/
 │   │   ├── notification/      Providers, outbox, LINE linking
 │   │   ├── jobs/              Durable scheduling and workers
 │   │   ├── audit/             Append-only audit service
+│   │   ├── tenant/            Organizations, membership, and tenant context
 │   │   └── realtime/          PostgreSQL-backed SSE
 │   └── test/                  Unit and PostgreSQL integration tests
 ├── web/                       React, Vite, TanStack Router and Query
@@ -176,6 +178,33 @@ sequenceDiagram
 - Walk-ins use a dedicated system principal per kiosk and require auditable
   requester metadata. Successful creation enters `CHECKED_IN`; the UI does not
   report a pending booking as checked in.
+
+## Multi-tenant organizations
+
+Better Auth organizations provide `organization`, `member`, and `invitation`
+records. Each authenticated API request resolves the session's active
+organization and membership. Rooms, time slots, closures, bookings, booking
+series, booking events, waitlist entries, and devices carry a required
+`organizationId`. Audit logs and notification jobs store the same tenant key
+when the event belongs to an organization.
+
+Server authorization filters every tenant resource by the active organization,
+including admin routes, kiosk/device routes, SSE, reports, and background jobs.
+A kiosk can check in only a booking from the same organization as the device.
+Organization owners and admins manage that organization's rooms, devices, and
+members. They can also create additional organizations. The creator becomes the
+owner of the new organization, and the new tenant starts empty so it does not
+expose another organization's rooms, bookings, or devices. Members who are not
+organization admins cannot create organizations. Platform `adminRole` remains a
+global operator role and can also create organizations. Cross-tenant IDs are
+treated as not found.
+
+Migration `20261225000000_multi_tenant_organization` creates the tenant tables,
+inserts the default organization, backfills existing rows, and attaches every
+current user as a member. New sign-ups auto-join that default organization so
+the existing single-organization deployment keeps working. The web UI shows
+only the active organization's data and lets a member switch organizations when
+they belong to more than one.
 
 ## Recurring bookings, real-time status, and alternatives
 
@@ -440,7 +469,11 @@ placeholders only after verifying the deployed flow.
 
 ## Known limitations
 
-- Organization tenancy and organization-level billing are not implemented.
+- Organization-level billing is not implemented. Individual Free/Pro Stripe
+  subscriptions remain the only billing model.
+- New users auto-join the default organization so the existing
+  single-organization deployment keeps working. Membership is not
+  invitation-only.
 - Reports exist, but the full operational metric set—duration-based occupancy,
   no-show rate, approval latency, actual-versus-reserved use, and device uptime—
   is not yet complete.
@@ -462,8 +495,8 @@ placeholders only after verifying the deployed flow.
 2. Add the deterministic Playwright booking-to-completion flow with isolated test
    identities and a paired kiosk fixture.
 3. Add external metrics/alerts and improve frontend code splitting.
-4. If product direction becomes SaaS, design organization tenancy and
-   organization-level billing as a separate project.
+4. Organization-level billing remains out of scope unless product direction
+   explicitly requires it. Tenant isolation is already in place.
 5. Optionally design feature-flagged smart occupancy with authenticated telemetry,
    retention/downsampling, confirmation windows, and audited recommendations.
 

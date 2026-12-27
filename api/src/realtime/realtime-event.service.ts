@@ -4,6 +4,7 @@ import { DEVICE_ONLINE_FRESHNESS_MS } from "../device/device.service";
 type RealtimeScope = {
   userId?: string;
   admin?: boolean;
+  organizationId?: string;
   roomId?: string;
   deviceId?: string;
 };
@@ -146,6 +147,7 @@ export class RealtimeEventService {
       where: {
         ...afterCursor(cursor),
         eventType: { in: Object.keys(EVENT_NAMES) },
+        ...(scope.organizationId ? { organizationId: scope.organizationId } : {}),
         ...(scope.roomId ? { roomId: scope.roomId } : {}),
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -175,11 +177,11 @@ export class RealtimeEventService {
       const seriesIds = rows.filter(({ targetType }) => targetType === "BOOKING_SERIES").map(({ targetId }) => targetId);
       const [bookings, series] = await Promise.all([
         this.prisma.booking.findMany({
-          where: { id: { in: bookingIds }, userId: scope.userId },
+          where: { id: { in: bookingIds }, userId: scope.userId, ...(scope.organizationId ? { organizationId: scope.organizationId } : {}) },
           select: { id: true },
         }),
         this.prisma.bookingSeries.findMany({
-          where: { id: { in: seriesIds }, userId: scope.userId },
+          where: { id: { in: seriesIds }, userId: scope.userId, ...(scope.organizationId ? { organizationId: scope.organizationId } : {}) },
           select: { id: true },
         }),
       ]);
@@ -218,6 +220,7 @@ export class RealtimeEventService {
     if (!scope.admin && !scope.roomId && !scope.deviceId) return new Map<string, string>();
     const devices = await this.prisma.device.findMany({
       where: {
+        ...(scope.organizationId ? { organizationId: scope.organizationId } : {}),
         ...(scope.deviceId ? { id: scope.deviceId } : {}),
         ...(scope.roomId ? { roomId: scope.roomId } : {}),
       },

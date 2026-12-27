@@ -25,8 +25,8 @@ function repository(overrides: {
 } = {}) {
   return {
     room: {
-      findUnique: async () => overrides.room === undefined
-        ? { id: "room-1", name: "A101", isActive: true, capacity: 10, allowedRoles: [], autoApprove: false }
+      findFirst: async () => overrides.room === undefined
+        ? { id: "room-1", name: "A101", isActive: true, capacity: 10, allowedRoles: [], autoApprove: false, organizationId: "org_default" }
         : overrides.room,
     },
     user: {
@@ -51,6 +51,7 @@ function input(overrides: Record<string, unknown> = {}) {
   return {
     userId: "user-1",
     roomId: "room-1",
+    organizationId: "org_default",
     startTime: START,
     endTime: END,
     attendees: 5,
@@ -107,7 +108,7 @@ describe("BookingPolicyService", () => {
 
   test("rejects inactive rooms and excessive duration", async () => {
     await expect(policy.validateCreate(repository({
-      room: { id: "room-1", name: "A101", isActive: false, capacity: 10, allowedRoles: [], autoApprove: false },
+      room: { id: "room-1", name: "A101", isActive: false, capacity: 10, allowedRoles: [], autoApprove: false, organizationId: "org_default" },
     }), input())).rejects.toMatchObject({ code: "ROOM_INACTIVE" });
 
     await expect(policy.validateCreate(repository(), input({
@@ -121,7 +122,7 @@ describe("BookingPolicyService", () => {
     });
 
     await expect(policy.validateCreate(repository({
-      room: { id: "room-1", name: "A101", isActive: true, capacity: 10, allowedRoles: ["teacherRole"], autoApprove: false },
+      room: { id: "room-1", name: "A101", isActive: true, capacity: 10, allowedRoles: ["teacherRole"], autoApprove: false, organizationId: "org_default" },
     }), input())).rejects.toMatchObject({ code: "ROLE_NOT_ALLOWED" });
   });
 
@@ -139,6 +140,12 @@ describe("BookingPolicyService", () => {
     await expect(policy.validateCreate(repository({ activeCount: 3 }), input())).rejects.toMatchObject({
       code: "ACTIVE_LIMIT_EXCEEDED",
     });
+  });
+
+  test("rejects a room that belongs to another organization", async () => {
+    await expect(policy.validateCreate(repository({ room: null }), input({
+      organizationId: "org_other",
+    }))).rejects.toMatchObject({ code: "ROOM_NOT_FOUND" });
   });
 
   test("rejects full-day closures", async () => {

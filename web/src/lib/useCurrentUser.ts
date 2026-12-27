@@ -12,6 +12,7 @@ export type CurrentUser = {
   isAdmin: boolean;
   isTeacher: boolean;
   isStudent: boolean;
+  isOrgAdmin?: boolean;
 } | null;
 
 export function useCurrentUser() {

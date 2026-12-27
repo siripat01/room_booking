@@ -5,6 +5,7 @@ import { isBookingPolicyError } from "./booking.errors";
 import { CheckInPolicyError } from "../check-in/check-in.errors";
 import prisma from "../../libs/db";
 import { requestCorrelationId } from "../lib/request-correlation";
+import { effectiveRole } from "../tenant/tenant";
 
 const bookingService = new BookingService(prisma);
 
@@ -28,8 +29,8 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     })
     .get(
         "/",
-        async ({ user, query }) => {
-            return bookingService.getBookings(user.id, user.role ?? "userRole", {
+        async ({ user, query, organizationId, isOrgAdmin }) => {
+            return bookingService.getBookings(user.id, effectiveRole(user.role, isOrgAdmin), {
                 status: query.status,
                 roomId: query.roomId,
                 userId: query.userId,
@@ -38,6 +39,7 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
                 limit: query.limit ? Number(query.limit) : undefined,
                 forSelf: query.forSelf === "true",
                 search: query.search,
+                organizationId,
             });
         },
         {
@@ -56,24 +58,25 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     )
     .get(
         "/stats",
-        async ({ user, status }) => {
-            if (user.role !== "adminRole") return status(403);
-            return bookingService.getStats();
+        async ({ user, status, organizationId, isOrgAdmin }) => {
+            if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
+            return bookingService.getStats(organizationId);
         },
         { auth: true },
     )
     .get(
         "/waitlist",
-        async ({ user }) => bookingService.getUserWaitlist(user.id),
+        async ({ user, organizationId }) => bookingService.getUserWaitlist(user.id, organizationId),
         { auth: true },
     )
     .post(
         "/waitlist",
-        async ({ user, body, status, request }) => {
+        async ({ user, body, status, request, organizationId }) => {
             try {
                 return await bookingService.joinWaitlist({
                     userId: user.id,
                     roomId: body.roomId,
+                    organizationId,
                     startTime: new Date(body.startTime),
                     endTime: new Date(body.endTime),
                     attendees: body.attendees,
@@ -100,39 +103,40 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     )
     .delete(
         "/waitlist/:wId",
-        async ({ user, params: { wId }, request }) =>
-            bookingService.leaveWaitlist(wId, user.id, requestCorrelationId(request)),
+        async ({ user, params: { wId }, request, organizationId }) =>
+            bookingService.leaveWaitlist(wId, user.id, requestCorrelationId(request), organizationId),
         { auth: true },
     )
     .get(
         "/:id/timeline",
-        async ({ user, params: { id }, status }) => {
-            if (user.role !== "adminRole") return status(403);
-            return bookingService.getBookingTimeline(id, user.role);
+        async ({ user, params: { id }, status, organizationId, isOrgAdmin }) => {
+            if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
+            return bookingService.getBookingTimeline(id, "adminRole", organizationId);
         },
         { auth: true },
     )
     .get(
         "/:id",
-        async ({ user, params: { id } }) => {
-            return bookingService.getBookingById(id, user.id, user.role ?? "userRole");
+        async ({ user, params: { id }, organizationId, isOrgAdmin }) => {
+            return bookingService.getBookingById(id, user.id, effectiveRole(user.role, isOrgAdmin), organizationId);
         },
         { auth: true },
     )
     .post(
         "/",
-        async ({ user, body, status: setStatus, request }) => {
+        async ({ user, body, status: setStatus, request, organizationId, isOrgAdmin }) => {
             try {
                 return await bookingService.createBooking({
                     userId: user.id,
                     roomId: body.roomId,
+                    organizationId,
                     startTime: new Date(body.startTime),
                     endTime: new Date(body.endTime),
                     attendees: body.attendees,
                     purpose: body.purpose,
-                    userRole: user.role ?? "userRole",
+                    userRole: effectiveRole(user.role, isOrgAdmin),
                     actor: {
-                        type: user.role === "adminRole" ? "ADMIN" : "USER",
+                        type: isOrgAdmin || user.role === "adminRole" ? "ADMIN" : "USER",
                         id: user.id,
                         correlationId: requestCorrelationId(request),
                     },
@@ -157,13 +161,14 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     )
     .patch(
         "/:id/cancel",
-        async ({ user, params: { id }, body, request }) => {
+        async ({ user, params: { id }, body, request, organizationId, isOrgAdmin }) => {
             return bookingService.cancelBooking(
                 id,
                 user.id,
-                user.role ?? "userRole",
+                effectiveRole(user.role, isOrgAdmin),
                 body?.cancelReason,
                 requestCorrelationId(request),
+                organizationId,
             );
         },
         {
@@ -173,14 +178,15 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     )
     .post(
         "/:id/qr",
-        async ({ user, params: { id }, status, request }) => {
+        async ({ user, params: { id }, status, request, organizationId, isOrgAdmin }) => {
             try {
                 return await bookingService.generateQr(
                     id,
                     user.id,
-                    user.role ?? "userRole",
+                    effectiveRole(user.role, isOrgAdmin),
                     new Date(),
                     requestCorrelationId(request),
+                    organizationId,
                 );
             } catch (error) {
                 return status(400, {
@@ -193,29 +199,29 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     )
     .post(
         "/:id/checkout",
-        async ({ user, params: { id }, status, request }) => {
-            if (!["adminRole", "teacherRole"].includes(user.role ?? "")) return status(403);
+        async ({ user, params: { id }, status, request, organizationId, isOrgAdmin }) => {
+            if (!["adminRole", "teacherRole"].includes(user.role ?? "") && !isOrgAdmin) return status(403);
             return bookingService.checkOut(id, {
-                type: user.role === "adminRole" ? "ADMIN" : "USER",
+                type: user.role === "adminRole" || isOrgAdmin ? "ADMIN" : "USER",
                 id: user.id,
                 correlationId: requestCorrelationId(request),
-            });
+            }, organizationId);
         },
         { auth: true },
     )
     .patch(
         "/:id/approve",
-        async ({ user, params: { id }, status, request }) => {
-            if (user.role !== "adminRole") return status(403);
-            return bookingService.approveBooking(id, user.id, requestCorrelationId(request));
+        async ({ user, params: { id }, status, request, organizationId, isOrgAdmin }) => {
+            if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
+            return bookingService.approveBooking(id, user.id, requestCorrelationId(request), organizationId);
         },
         { auth: true },
     )
     .patch(
         "/:id/reject",
-        async ({ user, params: { id }, body, status, request }) => {
-            if (user.role !== "adminRole") return status(403);
-            return bookingService.rejectBooking(id, user.id, body.reason, requestCorrelationId(request));
+        async ({ user, params: { id }, body, status, request, organizationId, isOrgAdmin }) => {
+            if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
+            return bookingService.rejectBooking(id, user.id, body.reason, requestCorrelationId(request), organizationId);
         },
         {
             auth: true,
@@ -224,9 +230,9 @@ const bookingRoutes = new Elysia({ prefix: "/bookings" })
     )
     .delete(
         "/:id",
-        async ({ user, params: { id }, status, request }) => {
-            if (user.role !== "adminRole") return status(403);
-            return bookingService.forceDeleteBooking(id, user.id, requestCorrelationId(request));
+        async ({ user, params: { id }, status, request, organizationId, isOrgAdmin }) => {
+            if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
+            return bookingService.forceDeleteBooking(id, user.id, requestCorrelationId(request), organizationId);
         },
         { auth: true },
     );

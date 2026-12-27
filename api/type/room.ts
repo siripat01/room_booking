@@ -1,4 +1,5 @@
 export type CreateRoomInput = {
+    organizationId: string;
     name: string;
     description?: string;
     capacity: number;

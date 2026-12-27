@@ -4,20 +4,20 @@ import { bangkokDayBounds, getBangkokDateTime } from "../lib/bangkok-time";
 export class ReportService {
     constructor(private prisma: PrismaClient) { }
 
-    async getDashboard() {
+    async getDashboard(organizationId: string) {
         const today = bangkokDayBounds(getBangkokDateTime(new Date()).date);
         const [stats, pending, overview, summary, peakHours] = await Promise.all([
             Promise.all([
-                this.prisma.room.count({ where: { isActive: true } }),
-                this.prisma.booking.count({ where: { status: "PENDING" } }),
-                this.prisma.user.count(),
+                this.prisma.room.count({ where: { isActive: true, organizationId } }),
+                this.prisma.booking.count({ where: { status: "PENDING", organizationId } }),
+                this.prisma.member.count({ where: { organizationId } }),
                 this.prisma.booking.count({
-                    where: { status: "CONFIRMED", startTime: { gte: today.start, lt: today.end } },
+                    where: { status: "CONFIRMED", organizationId, startTime: { gte: today.start, lt: today.end } },
                 }),
             ]),
             Promise.all([
                 this.prisma.booking.findMany({
-                    where: { status: "PENDING" },
+                    where: { status: "PENDING", organizationId },
                     include: {
                         room: { select: { name: true, floor: true } },
                         user: { select: { name: true, email: true, image: true } },
@@ -25,11 +25,11 @@ export class ReportService {
                     orderBy: { createdAt: "desc" },
                     take: 30,
                 }),
-                this.prisma.booking.count({ where: { status: "PENDING" } }),
+                this.prisma.booking.count({ where: { status: "PENDING", organizationId } }),
             ]),
-            this.getOverview(),
-            this.getBookingsSummary(),
-            this.getPeakHours(),
+            this.getOverview(organizationId),
+            this.getBookingsSummary(organizationId),
+            this.getPeakHours(organizationId),
         ]);
         const [totalRooms, pendingBookings, totalUsers, confirmedToday] = stats;
         const [bookings, total] = pending;
@@ -49,11 +49,11 @@ export class ReportService {
         };
     }
 
-    async getOverview(from?: string, to?: string, roomId?: string) {
+    async getOverview(organizationId: string, from?: string, to?: string, roomId?: string) {
         const dateFilter = this.dateFilter(from, to);
         const roomFilter = roomId ? { roomId } : {};
 
-        const where = { ...dateFilter, ...roomFilter };
+        const where = { organizationId, ...dateFilter, ...roomFilter };
 
         const [
             totalRooms,
@@ -63,12 +63,12 @@ export class ReportService {
             cancelledBookings,
             totalUsers,
         ] = await Promise.all([
-            this.prisma.room.count({ where: { isActive: true } }),
+            this.prisma.room.count({ where: { isActive: true, organizationId } }),
             this.prisma.booking.count({ where }),
             this.prisma.booking.count({ where: { ...where, status: "PENDING" } }),
             this.prisma.booking.count({ where: { ...where, status: "CONFIRMED" } }),
             this.prisma.booking.count({ where: { ...where, status: "CANCELLED" } }),
-            this.prisma.user.count(),
+            this.prisma.member.count({ where: { organizationId } }),
         ]);
 
         const popularRooms = await this.prisma.booking.groupBy({
@@ -80,7 +80,7 @@ export class ReportService {
         });
 
         const roomDetails = await this.prisma.room.findMany({
-            where: { id: { in: popularRooms.map((r) => r.roomId) } },
+            where: { id: { in: popularRooms.map((r) => r.roomId) }, organizationId },
             select: { id: true, name: true, floor: true },
         });
 
@@ -100,17 +100,17 @@ export class ReportService {
         };
     }
 
-    async getRoomUsage(from?: string, to?: string, roomId?: string) {
+    async getRoomUsage(organizationId: string, from?: string, to?: string, roomId?: string) {
         const dateFilter = this.dateFilter(from, to);
         const rooms = await this.prisma.room.findMany({
-            where: { isActive: true, ...(roomId ? { id: roomId } : {}) },
+            where: { isActive: true, organizationId, ...(roomId ? { id: roomId } : {}) },
             select: { id: true, name: true, floor: true, capacity: true },
             take: 200,
         });
 
         const usage = await this.prisma.booking.groupBy({
             by: ["roomId"],
-            where: { ...dateFilter, status: { in: ["CONFIRMED", "CHECKED_IN", "COMPLETED"] } },
+            where: { organizationId, ...dateFilter, status: { in: ["CONFIRMED", "CHECKED_IN", "COMPLETED"] } },
             _count: { id: true },
         });
 
@@ -122,9 +122,9 @@ export class ReportService {
         })).sort((a, b) => b.bookingCount - a.bookingCount);
     }
 
-    async getBookingsSummary(from?: string, to?: string, roomId?: string) {
+    async getBookingsSummary(organizationId: string, from?: string, to?: string, roomId?: string) {
         const dateFilter = this.dateFilter(from, to);
-        const where: any = { ...dateFilter, ...(roomId ? { roomId } : {}) };
+        const where: any = { organizationId, ...dateFilter, ...(roomId ? { roomId } : {}) };
 
         const byStatus = await this.prisma.booking.groupBy({
             by: ["status"],
@@ -152,9 +152,9 @@ export class ReportService {
         };
     }
 
-    async getPeakHours(from?: string, to?: string, roomId?: string) {
+    async getPeakHours(organizationId: string, from?: string, to?: string, roomId?: string) {
         const dateFilter = this.dateFilter(from, to);
-        const where: any = { ...dateFilter, ...(roomId ? { roomId } : {}), status: { in: ["CONFIRMED", "CHECKED_IN", "COMPLETED"] } };
+        const where: any = { organizationId, ...dateFilter, ...(roomId ? { roomId } : {}), status: { in: ["CONFIRMED", "CHECKED_IN", "COMPLETED"] } };
 
         const bookings = await this.prisma.booking.findMany({
             where,
@@ -175,12 +175,12 @@ export class ReportService {
         }));
     }
 
-    async getActiveUsers(from?: string, to?: string) {
+    async getActiveUsers(organizationId: string, from?: string, to?: string) {
         const dateFilter = this.dateFilter(from, to);
 
         const usage = await this.prisma.booking.groupBy({
             by: ["userId"],
-            where: dateFilter,
+            where: { organizationId, ...dateFilter },
             _count: { id: true },
             orderBy: { _count: { id: "desc" } },
             take: 10,

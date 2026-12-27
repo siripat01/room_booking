@@ -69,11 +69,11 @@ const userRoutes = new Elysia({ prefix: "/users" })
   // ── Admin-only ─────────────────────────────────────────────────────────────
   .guard({ auth: true }, (app) =>
     app
-      .onBeforeHandle(({ user, status }) => {
-        if (user.role !== "adminRole") return status(403);
+      .onBeforeHandle(({ user, isOrgAdmin, status }) => {
+        if (user.role !== "adminRole" && !isOrgAdmin) return status(403);
       })
-      .get("/", ({ query }) =>
-        userService.getUsers({
+      .get("/", ({ query, organizationId }) =>
+        userService.getUsers(organizationId, {
           search: query.search,
           role: query.role,
           isBanned: query.isBanned !== undefined ? query.isBanned === "true" : undefined,
@@ -89,18 +89,22 @@ const userRoutes = new Elysia({ prefix: "/users" })
           }),
         },
       )
-      .get("/:id", ({ params: { id } }) => userService.getUserById(id))
-      .patch("/:id", ({ params: { id }, body }) => userService.updateUser(id, body), {
+      .get("/:id", ({ params: { id }, organizationId }) => userService.getUserById(id, organizationId))
+      .patch("/:id", ({ params: { id }, body, organizationId }) => userService.updateUser(id, body, organizationId), {
         body: t.Object({
           name: t.Optional(t.String()),
           image: t.Optional(t.String()),
         }),
       })
-      .delete("/:id", ({ params: { id } }) => userService.deleteUser(id))
-      .get("/:id/bookings", ({ params: { id }, query }) =>
+      .delete("/:id", ({ params: { id }, user, status, organizationId }) => {
+        if (user.role !== "adminRole") return status(403);
+        return userService.deleteUser(id, organizationId);
+      })
+      .get("/:id/bookings", ({ params: { id }, query, organizationId }) =>
         userService.getUserBookings(id, {
           page: query.page ? Number(query.page) : undefined,
           limit: query.limit ? Number(query.limit) : undefined,
+          organizationId,
         }), {
           query: t.Object({
             page: t.Optional(t.String()),
@@ -108,13 +112,22 @@ const userRoutes = new Elysia({ prefix: "/users" })
           }),
         },
       )
-      .patch("/:id/role", ({ params: { id }, body }) => userService.updateUserRole(id, body.role), {
+      .patch("/:id/role", ({ params: { id }, body, user, status, organizationId }) => {
+        if (user.role !== "adminRole") return status(403);
+        return userService.updateUserRole(id, body.role, organizationId);
+      }, {
         body: t.Object({ role: t.String() }),
       })
-      .patch("/:id/ban", ({ params: { id }, body }) => userService.banUser(id, body.reason), {
+      .patch("/:id/ban", ({ params: { id }, body, user, status, organizationId }) => {
+        if (user.role !== "adminRole") return status(403);
+        return userService.banUser(id, body.reason, organizationId);
+      }, {
         body: t.Object({ reason: t.String() }),
       })
-      .patch("/:id/unban", ({ params: { id } }) => userService.unbanUser(id))
+      .patch("/:id/unban", ({ params: { id }, user, status, organizationId }) => {
+        if (user.role !== "adminRole") return status(403);
+        return userService.unbanUser(id, organizationId);
+      })
   );
 
 export default userRoutes;

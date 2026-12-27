@@ -4,7 +4,7 @@ import { Button } from "./ui/button";
 import { AlertTriangle, Home, LogIn, ShieldAlert, SearchX } from "lucide-react";
 
 export type ErrorPageProps = {
-  type?: "not-found" | "unauthorized" | "forbidden" | "auth-domain" | "server" | "generic";
+  type?: "not-found" | "unauthorized" | "forbidden" | "server" | "generic";
   title?: string;
   description?: string;
   statusCode?: number;
@@ -27,12 +27,6 @@ const PRESETS: Record<string, { icon: typeof AlertTriangle; title: string; descr
     icon: ShieldAlert,
     title: "ไม่มีสิทธิ์เข้าถึง",
     description: "คุณไม่มีสิทธิ์เข้าถึงหน้านี้",
-    code: "403",
-  },
-  "auth-domain": {
-    icon: ShieldAlert,
-    title: "อีเมลไม่ถูกต้อง",
-    description: "ระบบอนุญาตเฉพาะอีเมลของมหาวิทยาลัยเท่านั้น กรุณาใช้อีเมล @kmitl.ac.th",
     code: "403",
   },
   server: {

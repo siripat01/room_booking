@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client";
 import { BookingService } from "../../src/booking/booking.service";
 import { getBangkokDateTime } from "../../src/lib/bangkok-time";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -37,15 +38,18 @@ beforeAll(async () => {
       plan: "PRO",
     })),
   });
+  await ensureTestMembers(prisma, userIds.map((id) => ({ id })));
   await prisma.room.create({
     data: {
       id: roomId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       name: "Concurrency Test Room",
       floor: "TEST",
       capacity: 10,
       isActive: true,
       timeSlots: {
         create: {
+          organizationId: DEFAULT_ORGANIZATION_ID,
           dayOfWeek: getBangkokDateTime(startTime).dayOfWeek,
           openTime: "08:00",
           closeTime: "18:00",
@@ -71,6 +75,7 @@ integrationTest("two simultaneous requests cannot reserve the same room and time
   const results = await Promise.allSettled(userIds.map((userId) => service.createBooking({
     userId,
     roomId,
+    organizationId: DEFAULT_ORGANIZATION_ID,
     startTime,
     endTime,
     attendees: 2,

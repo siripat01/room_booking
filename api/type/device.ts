@@ -1,4 +1,5 @@
 export type CreateDeviceInput = {
+    organizationId?: string;
     name: string;
     roomId?: string | null;
     isActive?: boolean;

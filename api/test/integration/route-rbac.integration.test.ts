@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { PrismaPg } from "@prisma/adapter-pg";
 import Elysia from "elysia";
 import { PrismaClient } from "../../generated/prisma/client";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers, ensureTestOrganization } from "./tenant-fixture";
 
 mock.module("../../src/middleware/auth.middleware", () => ({
   betterAuth: new Elysia({ name: "test-auth" }).macro({
@@ -9,14 +10,18 @@ mock.module("../../src/middleware/auth.middleware", () => ({
       resolve({ request, status }) {
         const id = request.headers.get("x-test-user-id");
         if (!id) return status(401);
+        const role = request.headers.get("x-test-user-role") ?? "userRole";
         return {
           user: {
             id,
-            role: request.headers.get("x-test-user-role") ?? "userRole",
+            role,
             name: "Route Test User",
             email: `${id}@example.com`,
           },
           session: { id: `session-${id}` },
+          organizationId: DEFAULT_ORGANIZATION_ID,
+          membership: { id: `mem-${id}`, organizationId: DEFAULT_ORGANIZATION_ID, userId: id, role: role === "adminRole" ? "admin" : "member" },
+          isOrgAdmin: role === "adminRole",
         };
       },
     },
@@ -56,6 +61,7 @@ beforeAll(async () => {
     import("../../src/jobs/job-health.route"),
   ]);
   app = new Elysia().use(bookingRoutes).use(jobHealthRoutes);
+  await ensureTestOrganization(prisma);
   await prisma.user.createMany({
     data: [
       { id: ownerId, name: "Route Owner", email: `${ownerId}@example.com`, role: "userRole" },
@@ -68,12 +74,18 @@ beforeAll(async () => {
       { id: adminId, name: "Route Admin", email: `${adminId}@example.com`, role: "adminRole" },
     ],
   });
+  await ensureTestMembers(prisma, [
+    { id: ownerId, role: "userRole" },
+    { id: outsiderId, role: "userRole" },
+    { id: adminId, role: "adminRole" },
+  ]);
   await prisma.room.create({
-    data: { id: roomId, name: "Route RBAC Room", floor: "TEST", capacity: 8 },
+    data: { id: roomId, organizationId: DEFAULT_ORGANIZATION_ID, name: "Route RBAC Room", floor: "TEST", capacity: 8 },
   });
   await prisma.booking.create({
     data: {
       id: bookingId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId: ownerId,
       roomId,
       startTime: new Date("2099-09-01T03:00:00.000Z"),
@@ -85,6 +97,7 @@ beforeAll(async () => {
   });
   await prisma.auditLog.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       actorType: "USER",
       actorId: ownerId,
       targetType: "BOOKING",

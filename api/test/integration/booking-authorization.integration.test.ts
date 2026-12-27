@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client";
 import { BookingService } from "../../src/booking/booking.service";
+import { DEFAULT_ORGANIZATION_ID, ensureTestMembers } from "./tenant-fixture";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 const integrationTest = connectionString ? test : test.skip;
@@ -25,12 +26,18 @@ beforeAll(async () => {
       { id: adminId, name: "Booking Admin", email: `${adminId}@example.com`, role: "adminRole" },
     ],
   });
+  await ensureTestMembers(prisma, [
+    { id: ownerId },
+    { id: outsiderId },
+    { id: adminId, role: "adminRole" },
+  ]);
   await prisma.room.create({
-    data: { id: roomId, name: "Authorization Room", floor: "TEST", capacity: 10 },
+    data: { id: roomId, organizationId: DEFAULT_ORGANIZATION_ID, name: "Authorization Room", floor: "TEST", capacity: 10 },
   });
   await prisma.booking.create({
     data: {
       id: bookingId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       userId: ownerId,
       roomId,
       startTime: new Date("2099-08-01T03:00:00.000Z"),
@@ -42,6 +49,7 @@ beforeAll(async () => {
   });
   await prisma.auditLog.create({
     data: {
+      organizationId: DEFAULT_ORGANIZATION_ID,
       actorType: "USER",
       actorId: ownerId,
       targetType: "BOOKING",
@@ -67,8 +75,8 @@ integrationTest("booking ownership prevents users from reading another user's bo
   if (!prisma) throw new Error("TEST_DATABASE_URL is required");
   const service = new BookingService(prisma);
 
-  await expect(service.getBookingById(bookingId, outsiderId, "userRole")).rejects.toThrow("Unauthorized");
-  const ownerBooking = await service.getBookingById(bookingId, ownerId, "userRole");
+  await expect(service.getBookingById(bookingId, outsiderId, "userRole", DEFAULT_ORGANIZATION_ID)).rejects.toThrow("Unauthorized");
+  const ownerBooking = await service.getBookingById(bookingId, ownerId, "userRole", DEFAULT_ORGANIZATION_ID);
   expect(ownerBooking.id).toBe(bookingId);
   expect("qrTokenHash" in ownerBooking).toBe(false);
   expect("events" in ownerBooking).toBe(false);
@@ -78,10 +86,10 @@ integrationTest("non-admin list filters cannot be used to enumerate another user
   if (!prisma) throw new Error("TEST_DATABASE_URL is required");
   const service = new BookingService(prisma);
 
-  const outsiderView = await service.getBookings(outsiderId, "userRole", { userId: ownerId });
+  const outsiderView = await service.getBookings(outsiderId, "userRole", { userId: ownerId, organizationId: DEFAULT_ORGANIZATION_ID });
   expect(outsiderView.bookings).toHaveLength(0);
 
-  const adminView = await service.getBookings(adminId, "adminRole", { userId: ownerId });
+  const adminView = await service.getBookings(adminId, "adminRole", { userId: ownerId, organizationId: DEFAULT_ORGANIZATION_ID });
   expect(adminView.bookings.map(({ id }) => id)).toContain(bookingId);
 });
 
@@ -89,7 +97,7 @@ integrationTest("booking timeline rejects non-admin callers at the service bound
   if (!prisma) throw new Error("TEST_DATABASE_URL is required");
   const service = new BookingService(prisma);
 
-  await expect(service.getBookingTimeline(bookingId, "userRole")).rejects.toThrow("Unauthorized");
-  const timeline = await service.getBookingTimeline(bookingId, "adminRole");
+  await expect(service.getBookingTimeline(bookingId, "userRole", DEFAULT_ORGANIZATION_ID)).rejects.toThrow("Unauthorized");
+  const timeline = await service.getBookingTimeline(bookingId, "adminRole", DEFAULT_ORGANIZATION_ID);
   expect(timeline.map(({ eventType }) => eventType)).toContain("CREATED");
 });

@@ -16,8 +16,8 @@ export class RoomService {
         private readonly prisma: PrismaClient,
     ) { }
 
-    async getRooms(params?: { date?: string; startTime?: string; endTime?: string; capacity?: number; amenities?: string[]; floor?: string }) {
-        const where: any = { isActive: true };
+    async getRooms(organizationId: string, params?: { date?: string; startTime?: string; endTime?: string; capacity?: number; amenities?: string[]; floor?: string }) {
+        const where: any = { isActive: true, organizationId };
         if (params?.floor) where.floor = params.floor;
         if (params?.capacity) where.capacity = { gte: params.capacity };
         if (params?.amenities?.length) where.amenities = { hasEvery: params.amenities };
@@ -36,6 +36,7 @@ export class RoomService {
 
             const conflicted = await this.prisma.booking.findMany({
                 where: {
+                    organizationId,
                     status: { in: ["PENDING", "CONFIRMED", "CHECKED_IN"] },
                     startTime: { lt: end },
                     endTime: { gt: start },
@@ -52,10 +53,10 @@ export class RoomService {
         return rooms;
     }
 
-    async getRoomById(id: string) {
+    async getRoomById(id: string, organizationId: string) {
         try {
-            return await this.prisma.room.findUnique({
-                where: { id },
+            return await this.prisma.room.findFirst({
+                where: { id, organizationId },
                 include: { timeSlots: true },
             });
         } catch (e) {
@@ -71,6 +72,7 @@ export class RoomService {
                 await tx.timeSlot.createMany({
                     data: DEFAULT_ROOM_TIME_SLOTS.map((slot) => ({
                         roomId: room.id,
+                        organizationId: room.organizationId,
                         ...slot,
                     })),
                 });
@@ -94,11 +96,12 @@ export class RoomService {
         }
     }
 
-    async updateRoom(id: string, data: Partial<CreateRoomInput>, actor: AuditActor = { type: "SYSTEM" }) {
+    async updateRoom(id: string, data: Partial<CreateRoomInput>, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
         try {
             return await this.prisma.$transaction(async (tx) => {
-                const previous = await tx.room.findUniqueOrThrow({ where: { id } });
-                const room = await tx.room.update({ where: { id }, data });
+                const previous = await tx.room.findFirstOrThrow({ where: { id, ...(organizationId ? { organizationId } : {}) } });
+                const { organizationId: _organizationId, ...safeData } = data;
+                const room = await tx.room.update({ where: { id: previous.id }, data: safeData });
                 await this.audit.record(tx, {
                     actor,
                     targetType: "ROOM",
@@ -120,11 +123,11 @@ export class RoomService {
         }
     }
 
-    async deleteRoom(id: string, actor: AuditActor = { type: "SYSTEM" }) {
+    async deleteRoom(id: string, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
         try {
             return await this.prisma.$transaction(async (tx) => {
-                const previous = await tx.room.findUniqueOrThrow({ where: { id } });
-                const room = await tx.room.update({ where: { id }, data: { isActive: false } });
+                const previous = await tx.room.findFirstOrThrow({ where: { id, ...(organizationId ? { organizationId } : {}) } });
+                const room = await tx.room.update({ where: { id: previous.id }, data: { isActive: false } });
                 await this.audit.record(tx, {
                     actor,
                     targetType: "ROOM",
@@ -143,13 +146,16 @@ export class RoomService {
         }
     }
 
-    async getRoomSchedule(id: string) {
+    async getRoomSchedule(id: string, organizationId: string) {
         try {
+            const room = await this.prisma.room.findFirst({ where: { id, organizationId }, select: { id: true } });
+            if (!room) throw new Error("Room not found");
             const today = getBangkokDateTime(new Date()).date;
             const bounds = bangkokDayBounds(today);
             return await this.prisma.booking.findMany({
                 where: {
                     roomId: id,
+                    organizationId,
                     startTime: {
                         gte: bounds.start,
                         lt: bounds.end,
@@ -172,9 +178,9 @@ export class RoomService {
         }
     }
 
-    async getRoomAvailability(id: string, date: string) {
-        const room = await this.prisma.room.findUnique({
-            where: { id },
+    async getRoomAvailability(id: string, date: string, organizationId: string) {
+        const room = await this.prisma.room.findFirst({
+            where: { id, organizationId },
             include: { timeSlots: true },
         });
         if (!room) throw new Error("Room not found");
@@ -188,6 +194,7 @@ export class RoomService {
         const bookings = await this.prisma.booking.findMany({
             where: {
                 roomId: id,
+                organizationId,
                 status: { in: ["PENDING", "CONFIRMED", "CHECKED_IN"] },
                 startTime: { lt: dayEnd },
                 endTime: { gt: dayStart },
@@ -210,7 +217,9 @@ export class RoomService {
         };
     }
 
-    async getRoomCalendar(id: string, date: string) {
+    async getRoomCalendar(id: string, date: string, organizationId: string) {
+        const room = await this.prisma.room.findFirst({ where: { id, organizationId }, select: { id: true } });
+        if (!room) throw new Error("Room not found");
         const day = bangkokLocalDateTimeToInstant(date, "12:00").getUTCDay();
         const mondayDate = addCalendarDays(date, -((day + 6) % 7));
         const sundayDate = addCalendarDays(mondayDate, 7);
@@ -220,6 +229,7 @@ export class RoomService {
         const bookings = await this.prisma.booking.findMany({
             where: {
                 roomId: id,
+                organizationId,
                 status: { in: ["PENDING", "CONFIRMED", "CHECKED_IN"] },
                 startTime: { gte: monday },
                 endTime: { lt: sunday },
@@ -234,9 +244,9 @@ export class RoomService {
 
     // ── Time Slots ────────────────────────────────────────────────────────────
 
-    async getTimeSlots(roomId: string) {
+    async getTimeSlots(roomId: string, organizationId: string) {
         return this.prisma.timeSlot.findMany({
-            where: { roomId },
+            where: { roomId, organizationId },
             orderBy: { dayOfWeek: "asc" },
             take: 7,
         });
@@ -246,14 +256,16 @@ export class RoomService {
         roomId: string,
         slots: { dayOfWeek: string; openTime: string; closeTime: string; isActive?: boolean }[],
         actor: AuditActor = { type: "SYSTEM" },
+        organizationId?: string,
     ) {
         return this.prisma.$transaction(async (tx) => {
-            await tx.room.findUniqueOrThrow({ where: { id: roomId }, select: { id: true } });
+            const room = await tx.room.findFirstOrThrow({ where: { id: roomId, ...(organizationId ? { organizationId } : {}) }, select: { id: true, organizationId: true } });
             const previous = await tx.timeSlot.findMany({ where: { roomId }, orderBy: { dayOfWeek: "asc" } });
             await tx.timeSlot.deleteMany({ where: { roomId } });
             const created = await tx.timeSlot.createMany({
                 data: slots.map((s) => ({
                     roomId,
+                    organizationId: room.organizationId,
                     dayOfWeek: s.dayOfWeek as any,
                     openTime: s.openTime,
                     closeTime: s.closeTime,
@@ -283,9 +295,9 @@ export class RoomService {
 
     // ── Closures ──────────────────────────────────────────────────────────────
 
-    async getClosures(roomId: string) {
+    async getClosures(roomId: string, organizationId: string) {
         return this.prisma.roomClosure.findMany({
-            where: { roomId },
+            where: { roomId, organizationId },
             orderBy: { date: "asc" },
             take: 200,
         });
@@ -295,12 +307,14 @@ export class RoomService {
         roomId: string,
         data: { date: string; reason?: string; allDay?: boolean; startTime?: string; endTime?: string },
         actor: AuditActor = { type: "SYSTEM" },
+        organizationId?: string,
     ) {
         return this.prisma.$transaction(async (tx) => {
-            await tx.room.findUniqueOrThrow({ where: { id: roomId }, select: { id: true } });
+            const room = await tx.room.findFirstOrThrow({ where: { id: roomId, ...(organizationId ? { organizationId } : {}) }, select: { id: true, organizationId: true } });
             const closure = await tx.roomClosure.create({
                 data: {
                     roomId,
+                    organizationId: room.organizationId,
                     date: new Date(data.date),
                     reason: data.reason,
                     allDay: data.allDay ?? true,
@@ -327,9 +341,9 @@ export class RoomService {
         });
     }
 
-    async deleteClosure(closureId: string, actor: AuditActor = { type: "SYSTEM" }) {
+    async deleteClosure(closureId: string, actor: AuditActor = { type: "SYSTEM" }, organizationId?: string) {
         return this.prisma.$transaction(async (tx) => {
-            const closure = await tx.roomClosure.findUnique({ where: { id: closureId } });
+            const closure = await tx.roomClosure.findFirst({ where: { id: closureId, ...(organizationId ? { organizationId } : {}) } });
             if (!closure) throw new Error("Closure not found");
             await tx.roomClosure.delete({ where: { id: closureId } });
             await this.audit.record(tx, {
