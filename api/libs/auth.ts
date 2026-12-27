@@ -1,4 +1,4 @@
-import { APIError, betterAuth } from "better-auth";
+import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import prisma from "./db";
 import { admin, openAPI, organization } from "better-auth/plugins";
@@ -94,15 +94,6 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user: { email: string; [key: string]: unknown }) => {
-          if (!user.email.endsWith("@kmitl.ac.th")) {
-            throw new APIError("BAD_REQUEST", {
-              message: "Only KMITL email accounts are allowed to sign up.",
-            });
-          }
-
-          return { data: user };
-        },
         after: async (user) => {
           if ((user as { isSystem?: boolean }).isSystem) return;
           const role = (user as { role?: string | null }).role === "adminRole" ? "admin" : "member";

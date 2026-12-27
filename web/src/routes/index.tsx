@@ -55,7 +55,7 @@ function LoginPage() {
       await authClient.signIn.social({
         provider: "google",
         callbackURL,
-        errorCallbackURL: `${import.meta.env.VITE_FRONTEND_URL}/auth-error?reason=domain`,
+        errorCallbackURL: `${import.meta.env.VITE_FRONTEND_URL}/auth-error`,
       });
     } catch {
       toast.error("Login failed. Please try again.");
@@ -121,7 +121,7 @@ function LoginPage() {
           </div>
 
           <h2 className="text-2xl font-bold text-slate-900 mb-1">Welcome back</h2>
-          <p className="text-muted-foreground text-sm mb-8">Sign in with your KMITL Google account</p>
+          <p className="text-muted-foreground text-sm mb-8">Sign in with your Google account</p>
 
           <Button
             onClick={handleGoogleLogin}
